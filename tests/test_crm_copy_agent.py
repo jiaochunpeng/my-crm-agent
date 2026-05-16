@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import patch, MagicMock
 from tests.conftest import FAKE_SOURCE_CRM, FAKE_TARGET_CRM
-from crm_copy_agent import CrmConnection, AuthError
+from crm_copy_agent import CrmConnection, AuthError, EntityDependencyResolver
 
 
 class TestCrmConnection:
@@ -88,3 +88,91 @@ class TestCrmConnectionMethods:
                 ]
             }
             assert conn.get_primary_key("account") == "accountid"
+
+
+class TestEntityDependencyResolver:
+    def test_topological_sort_simple(self):
+        metadata = {
+            "contact": {"ManyToOneRelationships": [], "IsCustomEntity": False},
+            "account": {
+                "ManyToOneRelationships": [
+                    {"ReferencingAttribute": "primarycontactid", "ReferencedEntity": "contact"},
+                ],
+                "IsCustomEntity": False,
+            },
+        }
+        resolver = EntityDependencyResolver(metadata)
+        forward = resolver.forward_order
+        reverse = resolver.reverse_order
+        assert forward.index("contact") < forward.index("account")
+        assert reverse.index("account") < reverse.index("contact")
+
+    def test_skip_always_blocked(self):
+        metadata = {
+            "annotation": {"ManyToOneRelationships": [], "IsCustomEntity": False},
+            "account": {"ManyToOneRelationships": [], "IsCustomEntity": False},
+        }
+        resolver = EntityDependencyResolver(metadata)
+        assert "annotation" not in resolver.forward_order
+        assert "account" in resolver.forward_order
+
+    def test_custom_entities_included_by_default(self):
+        metadata = {
+            "new_widget": {"ManyToOneRelationships": [], "IsCustomEntity": True},
+        }
+        resolver = EntityDependencyResolver(metadata)
+        assert "new_widget" in resolver.forward_order
+
+    def test_include_all_by_default(self):
+        metadata = {
+            "account": {"ManyToOneRelationships": [], "IsCustomEntity": False},
+        }
+        resolver = EntityDependencyResolver(metadata)
+        assert "account" in resolver.forward_order
+
+    def test_allowlist_includes_standard_entities(self):
+        metadata = {
+            "account": {"ManyToOneRelationships": [], "IsCustomEntity": False},
+            "contact": {"ManyToOneRelationships": [], "IsCustomEntity": False},
+        }
+        resolver = EntityDependencyResolver(metadata, allowlist=["account"])
+        assert "account" in resolver.forward_order
+        assert "contact" not in resolver.forward_order
+
+    def test_cycle_handling(self):
+        metadata = {
+            "a": {
+                "ManyToOneRelationships": [
+                    {"ReferencingAttribute": "b_ref", "ReferencedEntity": "b"},
+                ],
+                "IsCustomEntity": True,
+            },
+            "b": {
+                "ManyToOneRelationships": [
+                    {"ReferencingAttribute": "a_ref", "ReferencedEntity": "a"},
+                ],
+                "IsCustomEntity": True,
+            },
+        }
+        resolver = EntityDependencyResolver(metadata)
+        assert len(resolver.forward_order) == 2
+
+    def test_forward_and_reverse_are_opposite(self):
+        metadata = {
+            "a": {"ManyToOneRelationships": [], "IsCustomEntity": True},
+            "b": {
+                "ManyToOneRelationships": [
+                    {"ReferencingAttribute": "a_ref", "ReferencedEntity": "a"},
+                ],
+                "IsCustomEntity": True,
+            },
+            "c": {
+                "ManyToOneRelationships": [
+                    {"ReferencingAttribute": "b_ref", "ReferencedEntity": "b"},
+                ],
+                "IsCustomEntity": True,
+            },
+        }
+        resolver = EntityDependencyResolver(metadata)
+        assert resolver.forward_order == ["a", "b", "c"]
+        assert resolver.reverse_order == ["c", "b", "a"]

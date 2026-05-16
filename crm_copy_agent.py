@@ -153,3 +153,58 @@ class CrmConnection:
             if attr.get("AttributeType") == "PrimaryId":
                 return attr["LogicalName"]
         return entity_logical_name + "id"
+
+
+class EntityDependencyResolver:
+    ALWAYS_BLOCKED = {"annotation", "principalobjectaccess", "queueitem"}
+
+    def __init__(self, entities_metadata: Dict[str, Dict],
+                 allowlist: Optional[List[str]] = None,
+                 blocklist: Optional[List[str]] = None):
+        self._metadata = entities_metadata
+        self._allowlist = set(allowlist or [])
+        self._blocklist = set(blocklist or [])
+        self.forward_order: List[str] = []
+        self.reverse_order: List[str] = []
+        self._resolve()
+
+    def _is_included(self, name: str) -> bool:
+        if name in self.ALWAYS_BLOCKED:
+            return False
+        if name in self._blocklist:
+            return False
+        if self._allowlist and name not in self._allowlist:
+            return False
+        return True
+
+    def _resolve(self):
+        included = [n for n in self._metadata if self._is_included(n)]
+        deps = {n: [] for n in included}
+        for name in included:
+            meta = self._metadata.get(name, {})
+            for rel in meta.get("ManyToOneRelationships", []):
+                parent = rel.get("ReferencedEntity")
+                if parent in included:
+                    deps[name].append(parent)
+
+        visited = set()
+        result = []
+
+        def _dfs(node, path):
+            if node in visited:
+                return
+            if node in path:
+                return
+            path.add(node)
+            for parent in deps.get(node, []):
+                _dfs(parent, path)
+            path.remove(node)
+            visited.add(node)
+            result.append(node)
+
+        for name in included:
+            if name not in visited:
+                _dfs(name, set())
+
+        self.forward_order = result
+        self.reverse_order = list(reversed(result))

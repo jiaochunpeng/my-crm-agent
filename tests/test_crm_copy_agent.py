@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import patch, MagicMock
 from tests.conftest import FAKE_SOURCE_CRM, FAKE_TARGET_CRM
-from crm_copy_agent import CrmConnection, AuthError, EntityDependencyResolver, AnchorMapper
+from crm_copy_agent import CrmConnection, AuthError, EntityDependencyResolver, AnchorMapper, PiiMasker, MaskMode
 
 
 class TestCrmConnection:
@@ -266,3 +266,94 @@ class TestAnchorMapper:
             record = {"name": "Test", "ownerid": "some-guid"}
             mapper.remap(record, metadata)
             assert record["ownerid"] == "some-guid"
+
+
+class TestPiiMasker:
+    def test_loads_fields_from_markdown(self):
+        content = """# PII Fields
+        - contact:emailaddress1
+        - contact:telephone1
+        - account:telephone1
+        """
+        masker = PiiMasker(content, MaskMode.STAR)
+        assert ("contact", "emailaddress1") in masker.fields
+        assert ("contact", "telephone1") in masker.fields
+        assert ("account", "telephone1") in masker.fields
+
+    def test_empty_content(self):
+        masker = PiiMasker("", MaskMode.STAR)
+        assert masker.fields == set()
+
+    def test_skips_invalid_lines(self):
+        content = """# header
+        - contact:emailaddress1
+        invalid line
+        - justonefield
+        """
+        masker = PiiMasker(content, MaskMode.STAR)
+        assert len(masker.fields) == 1
+
+    def test_star_mask_email(self):
+        masker = PiiMasker("- contact:emailaddress1", MaskMode.STAR)
+        assert masker.mask("john.doe@gmail.com") == "j***@gmail.com"
+        assert masker.mask("a@b.co") == "a***@b.co"
+        assert masker.mask("no-at-sign") == "n***"
+
+    def test_star_mask_phone(self):
+        masker = PiiMasker("- contact:telephone1", MaskMode.STAR)
+        assert masker.mask("0412345678") == "041*******"
+        assert masker.mask("12345") == "12***"
+        assert masker.mask("") == ""
+
+    def test_star_mask_name(self):
+        masker = PiiMasker("- contact:firstname", MaskMode.STAR)
+        assert masker.mask("John") == "J***"
+        assert masker.mask("A") == "A***"
+
+    def test_star_mask_address(self):
+        masker = PiiMasker("- account:address1_line1", MaskMode.STAR)
+        assert masker.mask("123 Main Street") == "123***"
+        assert masker.mask("AB") == "AB***"
+
+    def test_star_masks_field_if_in_list(self):
+        masker = PiiMasker("- contact:emailaddress1", MaskMode.STAR)
+        record = {"fullname": "John Doe", "emailaddress1": "john@test.com"}
+        result = masker.apply("contact", record)
+        assert result["emailaddress1"] == "j***@test.com"
+        assert result["fullname"] == "John Doe"
+
+    def test_noop_if_no_match(self):
+        masker = PiiMasker("- contact:emailaddress1", MaskMode.STAR)
+        record = {"fullname": "John"}
+        result = masker.apply("contact", record)
+        assert result == record
+
+    def test_fake_mask_email(self):
+        masker = PiiMasker("- contact:emailaddress1", MaskMode.FAKE)
+        result = masker.mask("john.doe@gmail.com")
+        assert "@" in result
+        assert result != "john.doe@gmail.com"
+
+    def test_fake_mask_phone(self):
+        masker = PiiMasker("- contact:telephone1", MaskMode.FAKE)
+        result = masker.mask("0412345678")
+        assert any(c.isdigit() for c in result)
+        assert result != "0412345678"
+
+    def test_fake_mask_name(self):
+        masker = PiiMasker("- contact:firstname", MaskMode.FAKE)
+        result = masker.mask("John")
+        assert result != "John"
+        assert len(result) > 0
+
+    def test_fake_mask_non_empty_string(self):
+        masker = PiiMasker("- contact:somefield", MaskMode.FAKE)
+        assert len(masker.mask("hello")) > 0
+
+    def test_fake_apply_replaces_all_pii_fields(self):
+        masker = PiiMasker("- contact:emailaddress1\n- contact:firstname", MaskMode.FAKE)
+        record = {"emailaddress1": "john@test.com", "firstname": "John", "fullname": "John Doe"}
+        result = masker.apply("contact", record)
+        assert result["emailaddress1"] != "john@test.com"
+        assert result["firstname"] != "John"
+        assert result["fullname"] == "John Doe"

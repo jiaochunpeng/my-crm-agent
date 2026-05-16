@@ -1,8 +1,11 @@
 import os
+import re
 import time
+import enum
 import requests
 from typing import List, Dict, Any, Optional
 from msal import ConfidentialClientApplication
+from faker import Faker
 
 
 class AuthError(Exception):
@@ -256,3 +259,64 @@ class AnchorMapper:
                 src_val = record.get(fk_field)
                 if src_val and src_val in self._guid_map:
                     record[fk_field] = self._guid_map[src_val]
+
+
+class MaskMode(enum.Enum):
+    STAR = "star"
+    FAKE = "fake"
+
+
+class PiiMasker:
+    EMAIL_PATTERN = re.compile(r".+@.+")
+
+    def __init__(self, markdown_content: str, mode: MaskMode = MaskMode.STAR):
+        self.mode = mode
+        self.fields: set = set()
+        self._fake = Faker() if mode == MaskMode.FAKE else None
+        self._parse(markdown_content)
+
+    def _parse(self, content: str):
+        for line in content.strip().splitlines():
+            stripped = line.strip()
+            if stripped.startswith("- ") and ":" in stripped:
+                parts = stripped[2:].split(":", 1)
+                if len(parts) == 2 and parts[0] and parts[1]:
+                    self.fields.add((parts[0].strip(), parts[1].strip()))
+
+    def _mask_star(self, value: str) -> str:
+        if not value:
+            return value
+        if self.EMAIL_PATTERN.match(value):
+            local, domain = value.split("@", 1)
+            return local[0] + "***@" + domain if local else "***@" + domain
+        if value.isdigit() and len(value) >= 4:
+            if len(value) >= 7:
+                return value[:3] + "*" * (len(value) - 3)
+            return value[:2] + "*" * (len(value) - 2)
+        if len(value) <= 2:
+            return value + "***"
+        if value[0].isdigit():
+            return value[:3] + "***"
+        return value[0] + "***"
+
+    def _mask_fake(self, value: str) -> str:
+        if not value:
+            return value
+        if self.EMAIL_PATTERN.match(value):
+            return self._fake.email()
+        if value.isdigit() and len(value) >= 7:
+            return self._fake.phone_number()
+        seed = abs(hash(value)) % (2**31)
+        Faker.seed(seed)
+        return Faker().first_name()
+
+    def mask(self, value: str) -> str:
+        if self.mode == MaskMode.FAKE:
+            return self._mask_fake(value)
+        return self._mask_star(value)
+
+    def apply(self, entity_name: str, record: Dict[str, Any]) -> Dict[str, Any]:
+        for field_name, value in record.items():
+            if value and (entity_name, field_name) in self.fields:
+                record[field_name] = self.mask(str(value))
+        return record

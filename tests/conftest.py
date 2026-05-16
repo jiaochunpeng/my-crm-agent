@@ -1,10 +1,9 @@
-import os
 import sys
 import pytest
 from unittest.mock import patch, MagicMock
 from typing import Any, Dict
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".agents", "mcp"))
+sys.path.insert(0, __file__.rsplit("/", 2)[0] + "/.agents/mcp")
 
 # Shared test data
 FAKE_TOKEN = "fake-access-token-12345"

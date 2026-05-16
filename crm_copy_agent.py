@@ -147,13 +147,8 @@ class CrmConnection:
         return data.get("SchemaName", entity_logical_name)
 
     def get_primary_key(self, entity_logical_name: str) -> str:
-        path = (
-            f"EntityDefinitions(LogicalName='{entity_logical_name}')"
-            f"?$expand=Keys($select=LogicalName;$top=1)"
-        )
-        data = self._request("GET", path)
-        attrs = data.get("Attributes", [])
-        for attr in attrs:
+        metadata = self.get_metadata(entity_logical_name)
+        for attr in metadata.get("Attributes", []):
             if attr.get("AttributeType") == "PrimaryId":
                 return attr["LogicalName"]
         return entity_logical_name + "id"

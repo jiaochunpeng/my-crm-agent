@@ -320,3 +320,103 @@ class PiiMasker:
             if value and (entity_name, field_name) in self.fields:
                 record[field_name] = self.mask(str(value))
         return record
+
+
+class CopyOrchestrator:
+    def __init__(self, source: CrmConnection, target: CrmConnection,
+                 resolver: EntityDependencyResolver, mapper: AnchorMapper,
+                 pii_masker: Optional[PiiMasker] = None):
+        self.source = source
+        self.target = target
+        self.resolver = resolver
+        self.mapper = mapper
+        self.pii_masker = pii_masker
+
+    def truncate_target(self):
+        for entity_name in self.resolver.reverse_order:
+            if self.mapper.is_anchor_entity(entity_name):
+                print(f"  Skipping truncation for anchor: {entity_name}")
+                continue
+            print(f"  Truncating: {entity_name}")
+            try:
+                result = self.target.submit_bulk_delete(entity_name)
+                job_id = result.get("BulkDeleteId")
+                if job_id:
+                    self.target.poll_bulk_delete(job_id)
+                    print(f"    Done.")
+            except Exception as e:
+                print(f"    Truncation failed (continuing): {e}")
+
+    def copy_entity(self, entity_name: str):
+        if self.mapper.is_anchor_entity(entity_name):
+            print(f"  Skipping copy for anchor: {entity_name}")
+            return
+        entity_set = self.source.get_entity_set_name(entity_name)
+        schema = self.source.get_schema_name(entity_name)
+        pk = self.source.get_primary_key(entity_name)
+        metadata = self.source.get_metadata(entity_name)
+        records = self.source.query_all(entity_set)
+        if not records:
+            print(f"  No records to copy for: {entity_name}")
+            return
+        batch_size = 1000
+        for i in range(0, len(records), batch_size):
+            batch = records[i:i + batch_size]
+            prepared = []
+            for record in batch:
+                rec = dict(record)
+                if self.pii_masker:
+                    rec = self.pii_masker.apply(entity_name, rec)
+                self.mapper.remap(rec, metadata)
+                prepared.append(rec)
+            try:
+                self.target.create_multiple(entity_set, schema, prepared)
+                print(f"    Copied {len(prepared)} records")
+            except Exception as e:
+                print(f"    Batch failed, falling back to individual: {e}")
+                for rec in prepared:
+                    try:
+                        single_pk = rec.get(pk)
+                        if single_pk:
+                            self.target._request(
+                                "POST", entity_set, data=rec
+                            )
+                    except Exception as e2:
+                        print(f"      Failed record {rec.get(pk, '?')}: {e2}")
+
+    def run(self):
+        print("Starting CRM copy...")
+        for entity_name in self.resolver.forward_order:
+            print(f"Copying: {entity_name}")
+            self.copy_entity(entity_name)
+        print("Copy complete.")
+
+    def reassign_roles(self):
+        print("Reassigning role-to-user associations...")
+        try:
+            entity_set = self.source.get_entity_set_name("systemuser")
+            users = self.source.query_all(entity_set, select="systemuserid")
+            for user in users:
+                src_user_id = user["systemuserid"]
+                roles_path = f"systemusers({src_user_id})/systemuserroles_association"
+                assigned = self.source._request("GET", roles_path)
+                role_ids = [r["roleid"] for r in assigned.get("value", []) if "roleid" in r]
+                if not role_ids:
+                    continue
+                target_user_id = self.mapper.lookup(src_user_id) or src_user_id
+                for role_id in role_ids:
+                    mapped_role = self.mapper.lookup(role_id) or role_id
+                    target_path = (
+                        f"systemusers({target_user_id})"
+                        f"/systemuserroles_association/$ref"
+                    )
+                    body = {
+                        "@odata.id": f"{self.target.crm_url}/api/data/v9.2/roles({mapped_role})"
+                    }
+                    try:
+                        self.target._request("POST", target_path, data=body)
+                    except Exception as e:
+                        print(f"    Failed role assign user={src_user_id} role={role_id}: {e}")
+            print("  Role reassignment done.")
+        except Exception as e:
+            print(f"  Role reassignment failed: {e}")

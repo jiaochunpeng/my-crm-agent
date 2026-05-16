@@ -1,7 +1,82 @@
 import pytest
 from unittest.mock import patch, MagicMock
 from tests.conftest import FAKE_SOURCE_CRM, FAKE_TARGET_CRM
-from crm_copy_agent import CrmConnection, AuthError, EntityDependencyResolver, AnchorMapper, PiiMasker, MaskMode
+from crm_copy_agent import CrmConnection, AuthError, EntityDependencyResolver, AnchorMapper, PiiMasker, MaskMode, CopyOrchestrator
+
+
+class TestCopyOrchestrator:
+    def test_truncate_skips_anchors(self, mock_env_vars):
+        source = CrmConnection.from_env("SOURCE")
+        target = CrmConnection.from_env("TARGET")
+        resolver = EntityDependencyResolver({
+            "account": {"ManyToOneRelationships": [], "IsCustomEntity": False},
+            "contact": {"ManyToOneRelationships": [], "IsCustomEntity": False},
+        }, allowlist=["account", "contact"])
+        mapper = MagicMock()
+        mapper.is_anchor_entity.return_value = True
+        orch = CopyOrchestrator(source, target, resolver, mapper)
+        with patch.object(target, "submit_bulk_delete") as mock_bd, \
+             patch.object(target, "poll_bulk_delete"):
+            orch.truncate_target()
+            mock_bd.assert_not_called()
+
+    def test_truncate_calls_bulk_delete(self, mock_env_vars):
+        source = CrmConnection.from_env("SOURCE")
+        target = CrmConnection.from_env("TARGET")
+        resolver = EntityDependencyResolver({
+            "contact": {"ManyToOneRelationships": [], "IsCustomEntity": True},
+        })
+        mapper = MagicMock()
+        mapper.is_anchor_entity.return_value = False
+        orch = CopyOrchestrator(source, target, resolver, mapper)
+        with patch.object(target, "submit_bulk_delete") as mock_bd, \
+             patch.object(target, "poll_bulk_delete") as mock_poll:
+            mock_bd.return_value = {"BulkDeleteId": "job-1"}
+            orch.truncate_target()
+            mock_bd.assert_called_once_with("contact")
+            mock_poll.assert_called_once_with("job-1")
+
+    def test_copy_entity(self, mock_env_vars):
+        source = CrmConnection.from_env("SOURCE")
+        target = CrmConnection.from_env("TARGET")
+        resolver = EntityDependencyResolver({
+            "contact": {"ManyToOneRelationships": [], "IsCustomEntity": True},
+        })
+        mapper = MagicMock()
+        mapper.is_anchor_entity.return_value = False
+        orch = CopyOrchestrator(source, target, resolver, mapper)
+        with patch.object(source, "query_all") as mock_query, \
+             patch.object(target, "create_multiple") as mock_create, \
+             patch.object(source, "get_metadata") as mock_meta, \
+             patch.object(source, "get_entity_set_name") as mock_set, \
+             patch.object(source, "get_schema_name") as mock_schema, \
+             patch.object(source, "get_primary_key") as mock_pk:
+            mock_query.return_value = [
+                {"contactid": "c1", "fullname": "Alice", "emailaddress1": "alice@test.com"},
+                {"contactid": "c2", "fullname": "Bob"},
+            ]
+            mock_meta.return_value = {"resolved_fks": {}}
+            mock_set.return_value = "contacts"
+            mock_schema.return_value = "Contact"
+            mock_pk.return_value = "contactid"
+            orch.copy_entity("contact")
+            mock_create.assert_called_once()
+            targets = mock_create.call_args[0][2]
+            assert len(targets) == 2
+            assert targets[0]["contactid"] == "c1"
+
+    def test_copy_entity_skips_anchors(self, mock_env_vars):
+        source = CrmConnection.from_env("SOURCE")
+        target = CrmConnection.from_env("TARGET")
+        resolver = EntityDependencyResolver({
+            "organization": {"ManyToOneRelationships": [], "IsCustomEntity": False},
+        }, allowlist=["organization"])
+        mapper = MagicMock()
+        mapper.is_anchor_entity.return_value = True
+        orch = CopyOrchestrator(source, target, resolver, mapper)
+        with patch.object(source, "query_all") as mock_query:
+            orch.copy_entity("organization")
+            mock_query.assert_not_called()
 
 
 class TestCrmConnection:

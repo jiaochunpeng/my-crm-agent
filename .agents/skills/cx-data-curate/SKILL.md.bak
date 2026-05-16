@@ -1,0 +1,87 @@
+---
+name: cx-data-curate
+description: Curate raw CRM notes, emails, and phonecalls data into historical markdown files using LLM wiki methodologies. Use when asked about customer sentiment, key issues, or after cx-data-load completes.
+---
+
+# CX Data Curate
+
+## Prerequisites
+
+- `cx-data-load` skill must have been run first so raw data exists
+- Data files present in `data/cx-data/raw/`
+- LLM wiki skill methodologies for analysis
+
+## Instructions
+
+### Step 1: Get Latest Curate Timestamp
+
+Read the latest curate timestamp from `data/cx-data/curated/latest-curate-time.json`:
+
+```json
+{
+  "timestamp": {
+    "latest-curate-time": "1900-01-01T00:00:00Z"
+  }
+}
+```
+
+- If the file does not exist, create it with `latest-curate-time` set to `1900-01-01T00:00:00Z`.
+
+### Step 2: Read Uncurated Raw Files
+
+List all JSON files in `data/cx-data/raw/` and identify which ones have not yet been curated.
+
+- Parse the timestamp from each filename (the `yyyymmddHHMMSS` portion after the type prefix and hyphen, before `.json`)
+- Only process files where the filename timestamp is **later than** the `latest-curate-time` from Step 1
+- Group files by type: `notes-*`, `emails-*`, `phonecalls-*`
+
+### Step 3: Remove Noise
+
+For each raw JSON file, read the records and remove noise from text fields:
+
+- **Greetings**: "Hi", "Hello", "Hope you're doing well", sign-offs, etc.
+- **Phone call auto instructions**: "This call may be recorded", "Press 1 for...", automated menus
+- **Irrelevant content**: Any text not related to business discussions
+- Keep: business issues, customer concerns, resolutions, action items, decisions, technical details
+
+### Step 4: Analysis (LLM Wiki Methodology)
+
+Analyze each cleaned record and generate a structured markdown entry. Use LLM wiki-style methodologies for deep analysis. Each entry should include but not be limited to:
+
+- **Original ID**: The CRM record ID (`annotationid`, `activityid`, etc.)
+- **Timestamp**: The `createdon` or `modifiedon` from the JSON record
+- **Sentiment**: Positive, Negative, Neutral, or Mixed — with brief reasoning
+- **Key Issues**: Bulleted list of business issues or topics discussed
+- **Summary**: 1-3 sentence summary of the interaction
+- **Entities**: Any mentioned people, accounts, or products
+
+### Step 5: Append to Curated Files
+
+Append each analysis entry to the appropriate markdown file in `data/cx-data/curated/`:
+
+- `notes.md` — for note/annotation records
+- `emails.md` — for email records
+- `phonecalls.md` — for phone call records
+
+Each entry should be appended as a new markdown section with a level-3 heading containing the original ID and timestamp, followed by the analysis fields.
+
+If a curated file does not exist, create it.
+
+### Step 6: Update Curate Timestamp
+
+Overwrite `latest-curate-time` in `data/cx-data/curated/latest-curate-time.json` with the current timestamp.
+
+## Triggering
+
+cx-data-load and cx-data-curate should be executed sequentially when the user:
+
+- Asks about customer sentiment trends
+- Asks about common issues or pain points
+- Wants analysis of recent CRM interactions
+- Requests business intelligence from CRM data
+
+## Notes
+
+- Curated files are append-only; previous entries are never modified
+- Original IDs in curated files enable traceability back to raw JSON
+- Run cx-data-load first, then cx-data-curate

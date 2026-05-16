@@ -1,15 +1,22 @@
-# CRM Copy Agent Skill
+---
+name: crm-copy
+description: Copy data between two Dynamics 365 CRM environments with optional PII masking. Use when user wants to copy CRM data between environments, migrate CRM data, or set up a CRM sandbox refresh.
+---
 
-Copy data between two Dynamics 365 CRM environments with optional PII masking.
+# CRM Copy Agent Skill
 
 ## Usage
 
-The agent handles the full copy workflow:
+The agent handles the full copy workflow by calling the MCP server's `run_crm_copy` tool.
 
 1. Ask: "Enable PII masking? (yes/no)"
    - If yes, check for `data/pii-fields.md` or invoke the PII detection skill
 2. Ensure both SOURCE_* and TARGET_* environment variables are set
-3. Run: `python crm_copy_agent.py --mask-pii [--mask-mode star|fake]`
+3. Call the MCP tool `run_crm_copy` with `mask_pii`, `mask_mode`, and `pii_file` as needed
+
+**Available MCP tools (`.agents/mcp/crm_copy_agent.py`):**
+- `run_crm_copy` — full copy workflow (truncate target → copy entities → reassign roles)
+- `truncate_target` — bulk delete non-anchor entities in target (dry-run preparation)
 
 ## Environment Variables
 

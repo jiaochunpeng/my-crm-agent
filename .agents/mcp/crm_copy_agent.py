@@ -3,10 +3,15 @@ import re
 import sys
 import time
 import enum
+import json
 import requests
 from typing import List, Dict, Any, Optional
 from msal import ConfidentialClientApplication
 from faker import Faker
+from fastmcp import FastMCP
+
+
+mcp = FastMCP("CRM-Copy-Agent")
 
 
 class AuthError(Exception):
@@ -438,34 +443,31 @@ def load_pii_file(path: str) -> Optional[str]:
         return None
 
 
-def main(mask_pii: bool = False, mask_mode: str = "star",
-         pii_file: str = "data/pii-fields.md",
-         allowlist: Optional[List[str]] = None,
-         blocklist: Optional[List[str]] = None):
-    print("Connecting to source CRM...")
+def _build_orchestrator(
+    mask_pii: bool = False,
+    mask_mode: str = "star",
+    pii_file: Optional[str] = "data/pii-fields.md",
+    allowlist: Optional[List[str]] = None,
+    blocklist: Optional[List[str]] = None,
+) -> CopyOrchestrator:
     source = CrmConnection.from_env("SOURCE")
-    print("Connecting to target CRM...")
     target = CrmConnection.from_env("TARGET")
 
-    print("Loading entity metadata...")
-    all_entities = {}
     raw_entities = source._request(
         "GET",
         "EntityDefinitions?$select=LogicalName,IsCustomEntity,SchemaName,EntitySetName"
     )
+    all_entities = {}
     for ent in raw_entities.get("value", []):
         name = ent["LogicalName"]
         all_entities[name] = source.get_metadata(name)
 
-    print("Resolving entity dependency order...")
     resolver = EntityDependencyResolver(
         all_entities,
         allowlist=allowlist or DEFAULT_ALLOWLIST,
         blocklist=blocklist or DEFAULT_BLOCKLIST,
     )
-    print(f"  Forward order: {resolver.forward_order}")
 
-    print("Resolving anchor entity mapping...")
     anchor_config = {
         "organization": {
             "pk": "organizationid",
@@ -482,41 +484,66 @@ def main(mask_pii: bool = False, mask_mode: str = "star",
 
     pii_masker = None
     if mask_pii:
-        print("Loading PII fields...")
-        content = load_pii_file(pii_file)
+        content = load_pii_file(pii_file) if pii_file else None
         if content:
             mode = MaskMode.FAKE if mask_mode == "fake" else MaskMode.STAR
             pii_masker = PiiMasker(content, mode)
-            print(f"  Loaded {len(pii_masker.fields)} PII fields, mode={mode.value}")
         else:
-            print(f"  PII file not found at {pii_file}. Invoke the PII detection skill to generate it first.")
-            sys.exit(1)
+            raise FileNotFoundError(
+                f"PII file not found at {pii_file}. Invoke the PII detection skill to generate it first."
+            )
 
-    orch = CopyOrchestrator(source, target, resolver, mapper, pii_masker)
+    return CopyOrchestrator(source, target, resolver, mapper, pii_masker)
 
-    print("\n=== Truncating target ===")
+
+@mcp.tool()
+def run_crm_copy(
+    mask_pii: bool = False,
+    mask_mode: str = "star",
+    pii_file: str = "data/pii-fields.md",
+    allowlist: Optional[List[str]] = None,
+    blocklist: Optional[List[str]] = None,
+) -> str:
+    """
+    Copy all configured entities from source to target CRM environment.
+
+    Connects to source/target via SOURCE_* / TARGET_* env vars,
+    resolves entity dependency order, truncates target entities,
+    copies data with optional PII masking, and reassigns role-to-user associations.
+
+    Args:
+        mask_pii: Enable PII masking using the configured pii_file.
+        mask_mode: 'star' for *** masking or 'fake' for synthetic data replacement.
+        pii_file: Path to PII fields markdown file (relative to working directory).
+        allowlist: Entity logical names to copy (defaults to standard entities).
+        blocklist: Entity logical names to exclude from copy.
+    """
+    orch = _build_orchestrator(mask_pii, mask_mode, pii_file, allowlist, blocklist)
     orch.truncate_target()
-
-    print("\n=== Copying entities ===")
     orch.run()
-
-    print("\n=== Reassigning roles ===")
     orch.reassign_roles()
+    return "CRM copy completed successfully."
 
-    print("\nCopy complete!")
+
+@mcp.tool()
+def truncate_target(
+    allowlist: Optional[List[str]] = None,
+    blocklist: Optional[List[str]] = None,
+) -> str:
+    """
+    Truncate (bulk delete) all non-anchor entities in the target CRM environment.
+
+    Uses SOURCE_* / TARGET_* env vars for connection configuration.
+    Preserves anchor entities (organization, root business unit) from deletion.
+
+    Args:
+        allowlist: Entity logical names to include (defaults to standard entities).
+        blocklist: Entity logical names to exclude.
+    """
+    orch = _build_orchestrator(False, "star", None, allowlist, blocklist)
+    orch.truncate_target()
+    return "Target truncation completed."
 
 
 if __name__ == "__main__":
-    import argparse
-    parser = argparse.ArgumentParser(description="CRM Copy Agent")
-    parser.add_argument("--mask-pii", action="store_true", help="Enable PII masking")
-    parser.add_argument(
-        "--mask-mode", choices=["star", "fake"], default="star",
-        help="PII masking mode: star (*) or fake (synthetic values)",
-    )
-    parser.add_argument(
-        "--pii-file", default="data/pii-fields.md",
-        help="Path to PII fields markdown file",
-    )
-    args = parser.parse_args()
-    main(mask_pii=args.mask_pii, mask_mode=args.mask_mode, pii_file=args.pii_file)
+    mcp.run()

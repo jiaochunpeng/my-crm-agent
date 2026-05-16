@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import patch, MagicMock
 from tests.conftest import FAKE_SOURCE_CRM, FAKE_TARGET_CRM
-from crm_copy_agent import CrmConnection, AuthError, EntityDependencyResolver, AnchorMapper, PiiMasker, MaskMode, CopyOrchestrator, main, load_pii_file
+from crm_copy_agent import CrmConnection, AuthError, EntityDependencyResolver, AnchorMapper, PiiMasker, MaskMode, CopyOrchestrator, run_crm_copy, load_pii_file
 
 
 class TestCopyOrchestrator:
@@ -449,7 +449,7 @@ class TestMain:
     def test_load_pii_file_not_found(self):
         assert load_pii_file("/nonexistent/path.md") is None
 
-    def test_main_runs_full_flow(self, mock_env_vars):
+    def test_run_crm_copy_full_flow(self, mock_env_vars):
         with patch("crm_copy_agent.CrmConnection") as MockConn, \
              patch("crm_copy_agent.EntityDependencyResolver") as MockResolver, \
              patch("crm_copy_agent.AnchorMapper") as MockMapper, \
@@ -465,6 +465,8 @@ class TestMain:
             MockMapper.return_value = mock_mapper_instance
             mock_orch_instance = MagicMock()
             MockOrch.return_value = mock_orch_instance
-            main(mask_pii=False, mask_mode="star")
+            run_crm_copy(mask_pii=False, mask_mode="star")
             MockOrch.assert_called_once()
+            mock_orch_instance.truncate_target.assert_called_once()
             mock_orch_instance.run.assert_called_once()
+            mock_orch_instance.reassign_roles.assert_called_once()

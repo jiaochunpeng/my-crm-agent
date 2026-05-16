@@ -1,9 +1,15 @@
+import os
+import sys
 import pytest
 from unittest.mock import patch, MagicMock
 from typing import Any, Dict
 
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".agents", "mcp"))
+
 # Shared test data
 FAKE_TOKEN = "fake-access-token-12345"
+FAKE_SOURCE_CRM = "https://source.crm.dynamics.com"
+FAKE_TARGET_CRM = "https://target.crm.dynamics.com"
 
 
 @pytest.fixture(autouse=True)
@@ -46,3 +52,21 @@ def mock_requests_post():
 def make_crm_response(value: list) -> Dict:
     """Wrap a list in the standard CRM OData envelope."""
     return {"value": value}
+
+
+@pytest.fixture
+def mock_env_vars():
+    """Set fake env vars for copy agent config."""
+    import os
+    env_patch = {
+        "SOURCE_TENANT_ID": "src-tenant",
+        "SOURCE_CLIENT_ID": "src-client",
+        "SOURCE_CLIENT_SECRET": "src-secret",
+        "SOURCE_CRM_URL": FAKE_SOURCE_CRM,
+        "TARGET_TENANT_ID": "tgt-tenant",
+        "TARGET_CLIENT_ID": "tgt-client",
+        "TARGET_CLIENT_SECRET": "tgt-secret",
+        "TARGET_CRM_URL": FAKE_TARGET_CRM,
+    }
+    with patch.dict(os.environ, env_patch, clear=False):
+        yield

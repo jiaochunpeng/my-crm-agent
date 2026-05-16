@@ -1,6 +1,6 @@
 import pytest
 from unittest.mock import patch, MagicMock
-from tests.conftest import MockResponse, FAKE_TOKEN, FAKE_SOURCE_CRM, FAKE_TARGET_CRM
+from tests.conftest import FAKE_SOURCE_CRM, FAKE_TARGET_CRM
 from crm_copy_agent import CrmConnection, AuthError
 
 
@@ -60,7 +60,9 @@ class TestCrmConnectionMethods:
             mock_req.return_value = {"Status": "OK"}
             targets = [{"name": "Acme"}]
             conn.create_multiple("accounts", "Account", targets)
-            assert targets[0]["@odata.type"] == "Microsoft.Dynamics.CRM.Account"
+            sent_data = mock_req.call_args[1]["data"]
+            assert sent_data["Targets"][0]["@odata.type"] == "Microsoft.Dynamics.CRM.Account"
+            assert "@odata.type" not in targets[0], "should not mutate input"
 
     def test_create_multiple_returns_result(self, mock_env_vars):
         conn = CrmConnection.from_env("SOURCE")

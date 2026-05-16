@@ -1,9 +1,7 @@
 import os
-import json
 import time
 import requests
-from typing import List, Dict, Any, Optional, Tuple
-from urllib.parse import quote
+from typing import List, Dict, Any, Optional
 from msal import ConfidentialClientApplication
 
 
@@ -98,9 +96,12 @@ class CrmConnection:
     def create_multiple(self, entity_set: str, schema_name: str,
                         targets: List[Dict[str, Any]]) -> Dict[str, Any]:
         path = f"{entity_set}/Microsoft.Dynamics.CRM.CreateMultiple"
+        payload = []
         for t in targets:
-            t["@odata.type"] = f"Microsoft.Dynamics.CRM.{schema_name}"
-        return self._request("POST", path, data={"Targets": targets})
+            rec = dict(t)
+            rec["@odata.type"] = f"Microsoft.Dynamics.CRM.{schema_name}"
+            payload.append(rec)
+        return self._request("POST", path, data={"Targets": payload})
 
     def submit_bulk_delete(self, entity_logical_name: str) -> Dict[str, Any]:
         query = {

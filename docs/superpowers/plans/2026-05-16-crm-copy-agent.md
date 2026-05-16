@@ -670,7 +670,7 @@
   git commit -m "feat: add AnchorMapper for source→target GUID remapping"
   ```
 
-## Task 4: PiiMasker
+## Task 4: PiiMasker (Dual Mode — Static + Fake)
 
 **Files:**
 - Modify: `crm-copy-agent.py`
@@ -679,7 +679,7 @@
 - [ ] **Step 1: Write failing tests**
 
   ```python
-  from crm_copy_agent import PiiMasker
+  from crm_copy_agent import PiiMasker, MaskMode
 
   class TestPiiMasker:
       def test_loads_fields_from_markdown(self):
@@ -688,13 +688,13 @@
           - contact:telephone1
           - account:telephone1
           """
-          masker = PiiMasker(content)
+          masker = PiiMasker(content, MaskMode.STAR)
           assert ("contact", "emailaddress1") in masker.fields
           assert ("contact", "telephone1") in masker.fields
           assert ("account", "telephone1") in masker.fields
 
       def test_empty_content(self):
-          masker = PiiMasker("")
+          masker = PiiMasker("", MaskMode.STAR)
           assert masker.fields == set()
 
       def test_skips_invalid_lines(self):
@@ -703,63 +703,114 @@
           invalid line
           - justonefield
           """
-          masker = PiiMasker(content)
+          masker = PiiMasker(content, MaskMode.STAR)
           assert len(masker.fields) == 1
 
-      def test_mask_email(self):
-          masker = PiiMasker("- contact:emailaddress1")
+      # --- Star mode tests ---
+
+      def test_star_mask_email(self):
+          masker = PiiMasker("- contact:emailaddress1", MaskMode.STAR)
           assert masker.mask("john.doe@gmail.com") == "j***@gmail.com"
           assert masker.mask("a@b.co") == "a***@b.co"
           assert masker.mask("no-at-sign") == "n***"
 
-      def test_mask_phone(self):
-          masker = PiiMasker("- contact:telephone1")
+      def test_star_mask_phone(self):
+          masker = PiiMasker("- contact:telephone1", MaskMode.STAR)
           assert masker.mask("0412345678") == "041*******"
           assert masker.mask("12345") == "12***"
           assert masker.mask("") == ""
 
-      def test_mask_name(self):
-          masker = PiiMasker("- contact:firstname")
+      def test_star_mask_name(self):
+          masker = PiiMasker("- contact:firstname", MaskMode.STAR)
           assert masker.mask("John") == "J***"
           assert masker.mask("A") == "A***"
 
-      def test_mask_address(self):
-          masker = PiiMasker("- account:address1_line1")
+      def test_star_mask_address(self):
+          masker = PiiMasker("- account:address1_line1", MaskMode.STAR)
           assert masker.mask("123 Main Street") == "123***"
           assert masker.mask("AB") == "AB***"
 
-      def test_mask_defaults_to_name_pattern(self):
-          masker = PiiMasker("- contact:someunknownfield")
-          assert masker.mask("Hello") == "H***"
-
-      def test_masks_field_if_in_list(self):
-          masker = PiiMasker("- contact:emailaddress1")
+      def test_star_masks_field_if_in_list(self):
+          masker = PiiMasker("- contact:emailaddress1", MaskMode.STAR)
           record = {"fullname": "John Doe", "emailaddress1": "john@test.com"}
           result = masker.apply("contact", record)
           assert result["emailaddress1"] == "j***@test.com"
           assert result["fullname"] == "John Doe"
 
       def test_noop_if_no_match(self):
-          masker = PiiMasker("- contact:emailaddress1")
+          masker = PiiMasker("- contact:emailaddress1", MaskMode.STAR)
           record = {"fullname": "John"}
           result = masker.apply("contact", record)
           assert result == record
+
+      # --- Fake mode tests ---
+
+      def test_fake_mask_email(self):
+          masker = PiiMasker("- contact:emailaddress1", MaskMode.FAKE)
+          result = masker.mask("john.doe@gmail.com")
+          assert "@" in result
+          assert result != "john.doe@gmail.com"
+
+      def test_fake_mask_phone(self):
+          masker = PiiMasker("- contact:telephone1", MaskMode.FAKE)
+          result = masker.mask("0412345678")
+          assert any(c.isdigit() for c in result)
+          assert result != "0412345678"
+
+      def test_fake_mask_name(self):
+          masker = PiiMasker("- contact:firstname", MaskMode.FAKE)
+          result = masker.mask("John")
+          assert result != "John"
+          assert len(result) > 0
+
+      def test_fake_mask_non_empty_string(self):
+          masker = PiiMasker("- contact:somefield", MaskMode.FAKE)
+          assert len(masker.mask("hello")) > 0
+
+      def test_fake_apply_replaces_all_pii_fields(self):
+          masker = PiiMasker("- contact:emailaddress1\n- contact:firstname", MaskMode.FAKE)
+          record = {"emailaddress1": "john@test.com", "firstname": "John", "fullname": "John Doe"}
+          result = masker.apply("contact", record)
+          assert result["emailaddress1"] != "john@test.com"
+          assert result["firstname"] != "John"
+          assert result["fullname"] == "John Doe"
   ```
 
 - [ ] **Step 2: Run to verify failure**
   Run: `pytest tests/test_crm_copy_agent.py::TestPiiMasker -v`
   Expected: FAIL
 
-- [ ] **Step 3: Implement PiiMasker**
+- [ ] **Step 3: Add faker to project**
+
+  Run:
+  ```bash
+  grep -q "faker" requirements.txt 2>/dev/null || echo "faker>=22.0.0" >> requirements.txt
+  pip install faker
+  ```
+
+  If no `requirements.txt` exists, install directly:
+  ```bash
+  pip install faker
+  ```
+
+- [ ] **Step 4: Implement PiiMasker with dual mode**
 
   ```python
   import re
+  import enum
+  from faker import Faker
+
+  class MaskMode(enum.Enum):
+      STAR = "star"
+      FAKE = "fake"
 
   class PiiMasker:
       EMAIL_PATTERN = re.compile(r".+@.+")
 
-      def __init__(self, markdown_content: str):
+      def __init__(self, markdown_content: str, mode: MaskMode = MaskMode.STAR):
+          self.mode = mode
           self.fields: set = set()
+          self._fake = Faker() if mode == MaskMode.FAKE else None
           self._parse(markdown_content)
 
       def _parse(self, content: str):
@@ -770,7 +821,7 @@
                   if len(parts) == 2 and parts[0] and parts[1]:
                       self.fields.add((parts[0].strip(), parts[1].strip()))
 
-      def mask(self, value: str) -> str:
+      def _mask_star(self, value: str) -> str:
           if not value:
               return value
           if self.EMAIL_PATTERN.match(value):
@@ -782,6 +833,20 @@
               return value[:2] + "***"
           return value[0] + "***" if value else value
 
+      def _mask_fake(self, value: str) -> str:
+          if not value:
+              return value
+          if self.EMAIL_PATTERN.match(value):
+              return self._fake.email()
+          if value.isdigit() and len(value) >= 7:
+              return self._fake.phone_number()
+          return self._fake.first_name()
+
+      def mask(self, value: str) -> str:
+          if self.mode == MaskMode.FAKE:
+              return self._mask_fake(value)
+          return self._mask_star(value)
+
       def apply(self, entity_name: str, record: Dict[str, Any]) -> Dict[str, Any]:
           for field_name, value in record.items():
               if value and (entity_name, field_name) in self.fields:
@@ -789,14 +854,14 @@
           return record
   ```
 
-- [ ] **Step 4: Run tests to verify pass**
+- [ ] **Step 5: Run tests to verify pass**
   Run: `pytest tests/test_crm_copy_agent.py::TestPiiMasker -v`
   Expected: all PASS
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 6: Commit**
   ```bash
   git add crm_copy_agent.py tests/test_crm_copy_agent.py
-  git commit -m "feat: add PiiMasker with email/phone/name/address masking"
+  git commit -m "feat: add PiiMasker with MaskMode.STAR and MaskMode.FAKE"
   ```
 
 ## Task 5: CopyOrchestrator
@@ -1050,7 +1115,7 @@
               MockMapper.return_value = mock_mapper_instance
               mock_orch_instance = MagicMock()
               MockOrch.return_value = mock_orch_instance
-              main(mask_pii=False)
+              main(mask_pii=False, mask_mode="star")
               MockOrch.assert_called_once()
               mock_orch_instance.run.assert_called_once()
   ```
@@ -1073,7 +1138,8 @@
           return None
 
 
-  def main(mask_pii: bool = False, pii_file: str = "data/pii-fields.md",
+  def main(mask_pii: bool = False, mask_mode: str = "star",
+           pii_file: str = "data/pii-fields.md",
            allowlist: Optional[List[str]] = None, blocklist: Optional[List[str]] = None):
       print("Connecting to source CRM...")
       source = CrmConnection.from_env("SOURCE")
@@ -1115,8 +1181,9 @@
           print("Loading PII fields...")
           content = load_pii_file(pii_file)
           if content:
-              pii_masker = PiiMasker(content)
-              print(f"  Loaded {len(pii_masker.fields)} PII fields")
+              mode = MaskMode.FAKE if mask_mode == "fake" else MaskMode.STAR
+              pii_masker = PiiMasker(content, mode)
+              print(f"  Loaded {len(pii_masker.fields)} PII fields, mode={mode.value}")
           else:
               print(f"  PII file not found at {pii_file}. Invoke the PII detection skill to generate it first.")
               sys.exit(1)
@@ -1146,10 +1213,12 @@
       import argparse
       parser = argparse.ArgumentParser(description="CRM Copy Agent")
       parser.add_argument("--mask-pii", action="store_true", help="Enable PII masking")
+      parser.add_argument("--mask-mode", choices=["star", "fake"], default="star",
+                          help="PII masking mode: star (*) or fake (synthetic values)")
       parser.add_argument("--pii-file", default="data/pii-fields.md",
                           help="Path to PII fields markdown file")
       args = parser.parse_args()
-      main(mask_pii=args.mask_pii, pii_file=args.pii_file)
+      main(mask_pii=args.mask_pii, mask_mode=args.mask_mode, pii_file=args.pii_file)
   ```
 
 - [ ] **Step 4: Run tests to verify pass**
@@ -1181,7 +1250,7 @@
   1. Ask: "Enable PII masking? (yes/no)"
      - If yes, check for `data/pii-fields.md` or invoke the PII detection skill
   2. Ensure both SOURCE_* and TARGET_* environment variables are set
-  3. Run: `python crm_copy_agent.py [--mask-pii]`
+  3. Run: `python crm_copy_agent.py --mask-pii [--mask-mode star|fake]`
 
   ## Environment Variables
 
@@ -1204,6 +1273,8 @@
   - Copies in entity dependency order (parents before children)
   - Recreates role-to-user N:N associations after copy
   - On batch `CreateMultiple` failure, falls back to individual record inserts
+
+  - Fake mode uses `faker` to generate new values per call (non-deterministic)
 
   ## Known Limitations
 

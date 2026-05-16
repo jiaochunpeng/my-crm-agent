@@ -28,8 +28,11 @@ Configuration via environment variables:
 
 ```
 Ask user: "Enable PII masking?"
-  ├── Yes → Load PII fields markdown (or invoke external skill to generate it)
-  │          → Apply masking during copy
+  ├── Yes → Ask user: "Masking type? (1) Static (*) / (2) Fake values"
+  │          │
+  │          ├── Static → Load PII fields markdown → mask with * during copy
+  │          └── Fake  → Load PII fields markdown → replace with synthetic values during copy
+  │
   └── No  → Pure copy, no masking
 
 Resolve anchor entities from target (org, root BU, app user)
@@ -48,7 +51,10 @@ Re-create N:N role-to-user associations
 
 ### 1. PII Masking Prompt
 
-When the copy job starts, the agent asks the user: *"Enable PII masking? (yes/no)"*. The answer applies to the entire copy job.
+When the copy job starts, the agent asks the user: *"Enable PII masking? (yes/no)"*. If yes, a second prompt asks: *"Masking type? (1) Static (*) obfuscation / (2) Fake synthetic values"*. The choice applies to the entire copy job.
+
+- **Static obfuscation**: Replace parts of the value with `*` (e.g., `j***@gmail.com`, `041*******`)
+- **Fake synthetic values**: Replace with realistic fake data (generated per value, not deterministic)
 
 ### 2. PII Detection
 
@@ -140,12 +146,9 @@ Roles are copied as regular entities. But the N:N relationship between `systemus
 
 ### 8. PII Masking Rules
 
-Masking follows the [data-masking skill](/.agents/skills/data-masking/SKILL.md) pattern — static obfuscation with partial/pattern-based masking. Available strategies:
+Masking follows the [data-masking skill](/.agents/skills/data-masking/SKILL.md) pattern. Two strategies available, chosen at runtime:
 
-- **Static Masking (Obfuscation)** — v1 approach. Replace parts of the value with `*`.
-- **Pseudonymization (Synthetic Data)** — future option. Replace with fake but realistic data (e.g., Faker library).
-
-v1 uses static masking with these rules:
+**Option 1: Static Masking (Obfuscation)** — deterministic, same input always produces same output.
 
 | Type | Strategy | Pattern | Example |
 |---|---|---|---|
@@ -154,7 +157,18 @@ v1 uses static masking with these rules:
 | Name (first/last) | Partial | First char + `***` | `J***` |
 | Address line | Partial | First 3 chars + `***` | `123***` |
 
-All masking is deterministic (same input → same masked output). A summary log of masked fields is printed during copy.
+**Option 2: Fake Values (Pseudonymization)** — replaces each value with realistic synthetic data using the `faker` library. Mapping is per-field-type:
+
+| Type | Faker method | Example output |
+|---|---|---|
+| Email | `faker.email()` | `john.doe@example.com` |
+| Phone | `faker.phone_number()` | `(555) 123-4567` |
+| Name | `faker.first_name()` / `faker.last_name()` | `James` |
+| Address | `faker.address()` | `123 Main St, Springfield` |
+
+Fake values are generated fresh for each record (not deterministic). This is useful for test environments where realistic data is preferred over obvious obfuscation.
+
+A summary log of masked fields (entity:field and count) is printed during copy for both modes.
 
 ## Components
 
@@ -168,7 +182,7 @@ Queries both source and target for anchor entity records (organization, root BU,
 Takes entity metadata, builds a directed graph from FK relationships, returns forward and reverse topological order.
 
 ### `PiiMasker`
-Loads PII fields from markdown file. Masks values based on field name heuristics (email vs phone vs name vs address). Idempotent.
+Loads PII fields from markdown file. Masks values based on field name heuristics (email vs phone vs name vs address). Supports two modes: `MaskMode.STAR` (deterministic `*` masking) and `MaskMode.FAKE` (non-deterministic synthetic values via `faker`).
 
 ### `CopyOrchestrator`
 Coordinates the full flow: prompt → detect PII → resolve anchors → resolve order → truncate → copy → reassign roles. Reports progress per entity.

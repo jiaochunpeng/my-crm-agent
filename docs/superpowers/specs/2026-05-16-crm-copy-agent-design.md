@@ -140,14 +140,21 @@ Roles are copied as regular entities. But the N:N relationship between `systemus
 
 ### 8. PII Masking Rules
 
-| Type | Pattern | Example |
-|---|---|---|
-| Email | First char + `***` + `@domain` | `j***@gmail.com` |
-| Phone | First 2 digits + `********` | `04********` |
-| Name (first/last) | First char + `***` | `J***` |
-| Address line | First 3 chars + `***` | `123***` |
+Masking follows the [data-masking skill](/.agents/skills/data-masking/SKILL.md) pattern — static obfuscation with partial/pattern-based masking. Available strategies:
 
-The `@domain` part of email is preserved to maintain data utility. All masking is deterministic (same input → same masked output) to avoid inconsistency within the copy.
+- **Static Masking (Obfuscation)** — v1 approach. Replace parts of the value with `*`.
+- **Pseudonymization (Synthetic Data)** — future option. Replace with fake but realistic data (e.g., Faker library).
+
+v1 uses static masking with these rules:
+
+| Type | Strategy | Pattern | Example |
+|---|---|---|---|
+| Email | Pattern-based | First char + `***` + `@domain` | `j***@gmail.com` |
+| Phone | Partial | First 3 digits + `********` | `041*******` |
+| Name (first/last) | Partial | First char + `***` | `J***` |
+| Address line | Partial | First 3 chars + `***` | `123***` |
+
+All masking is deterministic (same input → same masked output). A summary log of masked fields is printed during copy.
 
 ## Components
 

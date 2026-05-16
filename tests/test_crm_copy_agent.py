@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import patch, MagicMock
 from tests.conftest import FAKE_SOURCE_CRM, FAKE_TARGET_CRM
-from crm_copy_agent import CrmConnection, AuthError, EntityDependencyResolver, AnchorMapper, PiiMasker, MaskMode, CopyOrchestrator
+from crm_copy_agent import CrmConnection, AuthError, EntityDependencyResolver, AnchorMapper, PiiMasker, MaskMode, CopyOrchestrator, main, load_pii_file
 
 
 class TestCopyOrchestrator:
@@ -432,3 +432,39 @@ class TestPiiMasker:
         assert result["emailaddress1"] != "john@test.com"
         assert result["firstname"] != "John"
         assert result["fullname"] == "John Doe"
+
+
+class TestMain:
+    def test_load_pii_file_exists(self):
+        import tempfile, os
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False) as f:
+            f.write("- contact:emailaddress1\n")
+            fname = f.name
+        try:
+            content = load_pii_file(fname)
+            assert "contact:emailaddress1" in content
+        finally:
+            os.unlink(fname)
+
+    def test_load_pii_file_not_found(self):
+        assert load_pii_file("/nonexistent/path.md") is None
+
+    def test_main_runs_full_flow(self, mock_env_vars):
+        with patch("crm_copy_agent.CrmConnection") as MockConn, \
+             patch("crm_copy_agent.EntityDependencyResolver") as MockResolver, \
+             patch("crm_copy_agent.AnchorMapper") as MockMapper, \
+             patch("crm_copy_agent.CopyOrchestrator") as MockOrch, \
+             patch("crm_copy_agent.load_pii_file") as mock_pii:
+            mock_pii.return_value = None
+            mock_source = MagicMock()
+            mock_target = MagicMock()
+            MockConn.from_env.side_effect = [mock_source, mock_target]
+            mock_resolver_instance = MagicMock()
+            MockResolver.return_value = mock_resolver_instance
+            mock_mapper_instance = MagicMock()
+            MockMapper.return_value = mock_mapper_instance
+            mock_orch_instance = MagicMock()
+            MockOrch.return_value = mock_orch_instance
+            main(mask_pii=False, mask_mode="star")
+            MockOrch.assert_called_once()
+            mock_orch_instance.run.assert_called_once()

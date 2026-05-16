@@ -1,5 +1,6 @@
 import os
 import re
+import sys
 import time
 import enum
 import requests
@@ -420,3 +421,102 @@ class CopyOrchestrator:
             print("  Role reassignment done.")
         except Exception as e:
             print(f"  Role reassignment failed: {e}")
+
+
+DEFAULT_ALLOWLIST = [
+    "account", "contact", "lead", "systemuser", "role", "team",
+    "businessunit", "queue",
+]
+DEFAULT_BLOCKLIST = []
+
+
+def load_pii_file(path: str) -> Optional[str]:
+    try:
+        with open(path, "r") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def main(mask_pii: bool = False, mask_mode: str = "star",
+         pii_file: str = "data/pii-fields.md",
+         allowlist: Optional[List[str]] = None,
+         blocklist: Optional[List[str]] = None):
+    print("Connecting to source CRM...")
+    source = CrmConnection.from_env("SOURCE")
+    print("Connecting to target CRM...")
+    target = CrmConnection.from_env("TARGET")
+
+    print("Loading entity metadata...")
+    all_entities = {}
+    raw_entities = source._request(
+        "GET",
+        "EntityDefinitions?$select=LogicalName,IsCustomEntity,SchemaName,EntitySetName"
+    )
+    for ent in raw_entities.get("value", []):
+        name = ent["LogicalName"]
+        all_entities[name] = source.get_metadata(name)
+
+    print("Resolving entity dependency order...")
+    resolver = EntityDependencyResolver(
+        all_entities,
+        allowlist=allowlist or DEFAULT_ALLOWLIST,
+        blocklist=blocklist or DEFAULT_BLOCKLIST,
+    )
+    print(f"  Forward order: {resolver.forward_order}")
+
+    print("Resolving anchor entity mapping...")
+    anchor_config = {
+        "organization": {
+            "pk": "organizationid",
+            "source_filter": None,
+            "target_filter": None,
+        },
+        "businessunit": {
+            "pk": "businessunitid",
+            "source_filter": "parentbusinessunitid eq null",
+            "target_filter": "parentbusinessunitid eq null",
+        },
+    }
+    mapper = AnchorMapper(source, target, anchor_config)
+
+    pii_masker = None
+    if mask_pii:
+        print("Loading PII fields...")
+        content = load_pii_file(pii_file)
+        if content:
+            mode = MaskMode.FAKE if mask_mode == "fake" else MaskMode.STAR
+            pii_masker = PiiMasker(content, mode)
+            print(f"  Loaded {len(pii_masker.fields)} PII fields, mode={mode.value}")
+        else:
+            print(f"  PII file not found at {pii_file}. Invoke the PII detection skill to generate it first.")
+            sys.exit(1)
+
+    orch = CopyOrchestrator(source, target, resolver, mapper, pii_masker)
+
+    print("\n=== Truncating target ===")
+    orch.truncate_target()
+
+    print("\n=== Copying entities ===")
+    orch.run()
+
+    print("\n=== Reassigning roles ===")
+    orch.reassign_roles()
+
+    print("\nCopy complete!")
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="CRM Copy Agent")
+    parser.add_argument("--mask-pii", action="store_true", help="Enable PII masking")
+    parser.add_argument(
+        "--mask-mode", choices=["star", "fake"], default="star",
+        help="PII masking mode: star (*) or fake (synthetic values)",
+    )
+    parser.add_argument(
+        "--pii-file", default="data/pii-fields.md",
+        help="Path to PII fields markdown file",
+    )
+    args = parser.parse_args()
+    main(mask_pii=args.mask_pii, mask_mode=args.mask_mode, pii_file=args.pii_file)

@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import patch, MagicMock
 from tests.conftest import FAKE_SOURCE_CRM, FAKE_TARGET_CRM
-from crm_copy_agent import CrmConnection, AuthError, EntityDependencyResolver, AnchorMapper, PiiMasker, MaskMode, CopyOrchestrator, run_crm_copy, load_pii_file
+from crmagent import CrmConnection, AuthError, EntityDependencyResolver, AnchorMapper, PiiMasker, MaskMode, CopyOrchestrator, run_crm_copy, load_pii_file
 
 
 class TestCopyOrchestrator:
@@ -97,7 +97,7 @@ class TestCrmConnection:
 
     def test_get_token_caches(self, mock_env_vars):
         conn = CrmConnection.from_env("SOURCE")
-        with patch("crm_copy_agent.ConfidentialClientApplication") as MockCCA:
+        with patch("crmagent.ConfidentialClientApplication") as MockCCA:
             mock_app = MagicMock()
             mock_app.acquire_token_for_client.return_value = {"access_token": "tok-1"}
             MockCCA.return_value = mock_app
@@ -109,7 +109,7 @@ class TestCrmConnection:
 
     def test_get_token_failure_raises(self, mock_env_vars):
         conn = CrmConnection.from_env("SOURCE")
-        with patch("crm_copy_agent.ConfidentialClientApplication") as MockCCA:
+        with patch("crmagent.ConfidentialClientApplication") as MockCCA:
             mock_app = MagicMock()
             mock_app.acquire_token_for_client.return_value = {"error_description": "bad creds"}
             MockCCA.return_value = mock_app
@@ -120,7 +120,7 @@ class TestCrmConnection:
 class TestCrmConnectionMethods:
     def test_query_all_paginates(self, mock_env_vars):
         conn = CrmConnection.from_env("SOURCE")
-        with patch.object(conn, "_request") as mock_req:
+        with patch.object(conn, "request") as mock_req:
             mock_req.side_effect = [
                 {"value": [{"id": i} for i in range(5000)]},
                 {"value": [{"id": 5000}]},
@@ -131,7 +131,7 @@ class TestCrmConnectionMethods:
 
     def test_create_multiple_sets_odata_type(self, mock_env_vars):
         conn = CrmConnection.from_env("SOURCE")
-        with patch.object(conn, "_request") as mock_req:
+        with patch.object(conn, "request") as mock_req:
             mock_req.return_value = {"Status": "OK"}
             targets = [{"name": "Acme"}]
             conn.create_multiple("accounts", "Account", targets)
@@ -141,21 +141,21 @@ class TestCrmConnectionMethods:
 
     def test_create_multiple_returns_result(self, mock_env_vars):
         conn = CrmConnection.from_env("SOURCE")
-        with patch.object(conn, "_request") as mock_req:
+        with patch.object(conn, "request") as mock_req:
             mock_req.return_value = {"Status": "OK"}
             result = conn.create_multiple("contacts", "Contact", [{"fullname": "Bob"}])
             assert result["Status"] == "OK"
 
     def test_submit_bulk_delete(self, mock_env_vars):
         conn = CrmConnection.from_env("TARGET")
-        with patch.object(conn, "_request") as mock_req:
+        with patch.object(conn, "request") as mock_req:
             mock_req.return_value = {"BulkDeleteId": "job-1"}
             result = conn.submit_bulk_delete("account")
             assert result["BulkDeleteId"] == "job-1"
 
     def test_get_primary_key(self, mock_env_vars):
         conn = CrmConnection.from_env("SOURCE")
-        with patch.object(conn, "_request") as mock_req:
+        with patch.object(conn, "request") as mock_req:
             mock_req.return_value = {
                 "Attributes": [
                     {"LogicalName": "accountid", "AttributeType": "PrimaryId"},
@@ -450,11 +450,11 @@ class TestMain:
         assert load_pii_file("/nonexistent/path.md") is None
 
     def test_run_crm_copy_full_flow(self, mock_env_vars):
-        with patch("crm_copy_agent.CrmConnection") as MockConn, \
-             patch("crm_copy_agent.EntityDependencyResolver") as MockResolver, \
-             patch("crm_copy_agent.AnchorMapper") as MockMapper, \
-             patch("crm_copy_agent.CopyOrchestrator") as MockOrch, \
-             patch("crm_copy_agent.load_pii_file") as mock_pii:
+        with patch("crmagent.CrmConnection") as MockConn, \
+             patch("crmagent.EntityDependencyResolver") as MockResolver, \
+             patch("crmagent.AnchorMapper") as MockMapper, \
+             patch("crmagent.CopyOrchestrator") as MockOrch, \
+             patch("crmagent.load_pii_file") as mock_pii:
             mock_pii.return_value = None
             mock_source = MagicMock()
             mock_target = MagicMock()

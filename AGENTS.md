@@ -4,7 +4,7 @@
 
 - Always use the MCP tools defined in `.agents/mcp/crmagent.py` to interact with Dynamics CRM. Never call the CRM Web API (`crm_request`) directly.
 - If no existing tool can fulfill a request, inform the user and let them decide whether to generate a script to extend functionality.
-- Available tools: `list_entities`, `get_entity_metadata`, `query_records`, `create_record`, `update_record`, `get_custom_entities_metadata`, `get_crm_notes`, `get_crm_emails`, `get_crm_phonecalls`, `get_crm_phonecalls_transcript`.
+- Available tools: `list_entities`, `get_entity_metadata`, `query_records`, `create_record`, `update_record`, `get_custom_entities_metadata`, `get_crm_notes`, `get_crm_emails`, `get_crm_phonecalls`, `get_crm_phonecalls_transcript`, `mask_pii_entity`, `mask_pii_all`, `run_crm_copy`, `truncate_target`.
 
 ## Ambiguity
 

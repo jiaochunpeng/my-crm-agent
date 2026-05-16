@@ -14,7 +14,7 @@ The agent handles the full copy workflow by calling the MCP server's `run_crm_co
 2. Ensure both SOURCE_* and TARGET_* environment variables are set
 3. Call the MCP tool `run_crm_copy` with `mask_pii`, `mask_mode`, and `pii_file` as needed
 
-**Available MCP tools (`.agents/mcp/crm_copy_agent.py`):**
+**Available MCP tools (`.agents/mcp/crmagent.py`):**
 - `run_crm_copy` — full copy workflow (truncate target → copy entities → reassign roles)
 - `truncate_target` — bulk delete non-anchor entities in target (dry-run preparation)
 

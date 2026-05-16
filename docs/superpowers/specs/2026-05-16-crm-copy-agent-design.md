@@ -32,11 +32,16 @@ Ask user: "Enable PII masking?"
   │          → Apply masking during copy
   └── No  → Pure copy, no masking
 
+Resolve anchor entities from target (org, root BU, app user)
+  ↓ Build source→target GUID map
+
 Resolve entity dependency order from CRM metadata (DAG via ManyToOneRelationships)
 
-Truncate target (BulkDelete in reverse dependency order)
+Truncate target (BulkDelete in reverse dependency order, skip anchors)
   ↓
-Copy all entities (CreateMultiple in dependency order, preserve source GUIDs)
+Copy all entities (CreateMultiple in forward order, preserve source GUIDs, remap anchor FKs)
+  ↓
+Re-create N:N role-to-user associations
 ```
 
 ## Step-by-Step
@@ -60,7 +65,30 @@ If masking is enabled:
    ```
 3. If the file does NOT exist, invoke the external skill to generate it (e.g., by calling an MCP tool or running a script that analyzes entity metadata and writes the file)
 
-### 3. Entity Dependency Resolution
+### 3. Anchor Entity Mapping (Pre-Copy)
+
+Some entities cannot be truncated or are dangerous to modify on target. For these, we build a **source→target GUID map** before the copy starts. During copy, any FK field referencing these anchor entities gets remapped.
+
+**Anchor entities (kept as-is on target):**
+
+| Entity | Why skipped | Source GUID resolved via | Target GUID resolved via |
+|---|---|---|---|
+| `organization` | Can't delete/recreate | Query source | Query target |
+| `businessunit` (root BU) | Can't delete/recreate | Query source, filter by `parentbusinessunitid == null` | Query target same filter |
+| `systemuser` (app user) | Would break auth mid-copy | Query source by `domainname` or `azureactivedirectoryobjectid` | Query target same filter |
+
+For root BU detection: the root BU has `parentbusinessunitid == null`. Child BUs are copyable normally.
+
+**Resolution flow:**
+
+1. For each anchor entity, query source → record GUID
+2. Query target for the same logical record → record GUID
+3. Build map: `{ source_guid: target_guid }`
+4. When copying any entity, before writing each record, check if any FK field on that record has a value matching a source GUID in the anchor map. If so, substitute the target GUID.
+
+The anchor map is also used for `organization` and `businessunit` even though we don't copy their records — we just need their target GUIDs for remapping.
+
+### 4. Entity Dependency Resolution
 
 Query `EntityDefinitions` with `$expand=ManyToOneRelationships` from the source CRM to build a dependency graph. Sort entities topologically:
 
@@ -69,29 +97,30 @@ Query `EntityDefinitions` with `$expand=ManyToOneRelationships` from the source 
 
 Entities with no FK dependencies go first in forward order (they have no parents).
 
-Exclude system entities that should not be copied by default:
-- `annotation`, `principalobjectaccess`, `systemuser`, `businessunit`, `organization`, `queue`, `queueitem`
-- Any entity where `IsCustomEntity == false` unless explicitly included via a configurable allowlist
-The allowlist and blocklist are defined in a config dict at the top of the script.
+**Entity allowlist:** By default, only custom entities (`IsCustomEntity == true`) are included. A configurable allowlist at the top of the script specifies additional standard entities to include (e.g., `account`, `contact`, `lead`, `systemuser`, `role`, `team`, `businessunit`). A blocklist overrides the allowlist.
 
-### 4. Truncate Target (BulkDelete)
+The following entities are always skipped (regardless of allowlist): `annotation`, `principalobjectaccess`, `queueitem`.
+
+### 5. Truncate Target (BulkDelete)
 
 For each entity in **reverse dependency order**:
 
-1. Submit a `BulkDelete` action with a `QuerySet` containing a `QueryExpression` with no criteria to match all records
-2. Poll the async job status (`BulkDeleteOperation` entity) every 10 seconds until `statuscode` indicates completed or failed
-3. On failure, log and continue (best-effort truncation per entity — next copy may produce duplicates if target had leftover data)
+1. Skip anchor entities (`organization`, root `businessunit`, app `systemuser`) from truncation
+2. Submit a `BulkDelete` action with a `QuerySet` containing a `QueryExpression` with no criteria to match all records
+3. Poll the async job status (`BulkDeleteOperation` entity) every 10 seconds until `statuscode` indicates completed or failed
+4. On failure, log and continue (best-effort truncation per entity — next copy may produce duplicates if target had leftover data)
 
-### 5. Copy Entities (CreateMultiple)
+### 6. Copy Entities (CreateMultiple)
 
 For each entity in **forward dependency order**:
 
-1. Query source for ALL records of that entity. Fetch all attributes (or a configurable set). Use pagination if needed (`$top=5000`, `$skip`).
-2. For each record:
+1. Skip anchor entities (`organization`, root `businessunit`, app `systemuser`) from copy — they already exist on target
+2. Query source for ALL records of that entity. Fetch all attributes (or a configurable set). Use pagination if needed (`$top=5000`, `$skip`).
+3. For each record:
    - If masking is enabled and the entity:field matches a PII field, apply masking
    - Retain the source primary key GUID in the payload (e.g., `"contactid": "guid-from-source"`)
-   - Retain all FK fields — GUIDs are preserved across environments so references stay valid
-3. Chunk records into batches of up to 1000 and call `CreateMultiple` on the target:
+   - For each FK field on the record: check if its value exists as a key in the anchor GUID map. If yes, substitute the target GUID. The FK-to-entity mapping is available from `resolved_fks` in the entity metadata.
+4. Chunk records into batches of up to 1000 and call `CreateMultiple` on the target:
    ```
    POST {TARGET_CRM_URL}/api/data/v9.2/{entitySetName}/Microsoft.Dynamics.CRM.CreateMultiple
    {
@@ -99,9 +128,17 @@ For each entity in **forward dependency order**:
    }
    Where `SchemaName` is the entity schema name (e.g., `Account`, `Contact`, not the logical name `account`).
    ```
-4. On batch failure, fall back to individual inserts for records in the failed batch (log which records failed)
+5. On batch failure, fall back to individual inserts for records in the failed batch (log which records failed)
 
-### 6. PII Masking Rules
+### 7. Role Assignments (systemuserroles_association)
+
+Roles are copied as regular entities. But the N:N relationship between `systemuser` and `role` is not part of record data — it's stored as an association. After all entities are copied:
+
+1. Query source for each systemuser's `systemuserroles_association` to get assigned role IDs
+2. For each role ID, remap through anchor map if needed
+3. POST to target: `POST /systemusers({targetUserId})/systemuserroles_association/$ref` with `{"@odata.id": "/roles({targetRoleId})"}`
+
+### 8. PII Masking Rules
 
 | Type | Pattern | Example |
 |---|---|---|
@@ -115,7 +152,10 @@ The `@domain` part of email is preserved to maintain data utility. All masking i
 ## Components
 
 ### `CrmConnection`
-Wraps authentication and HTTP requests for a single CRM environment. Methods: `get_entity_metadata()`, `query_records()`, `bulk_delete()`, `create_multiple()`.
+Wraps authentication and HTTP requests for a single CRM environment. Methods: `get_entity_metadata()`, `query_records()`, `bulk_delete()`, `create_multiple()`, `query_anchor_guid()`.
+
+### `AnchorMapper`
+Queries both source and target for anchor entity records (organization, root BU, app systemuser). Builds and exposes a source→target GUID lookup table. Provides a `remap(record, entity_metadata)` method that applies substitutions to FK fields referencing anchor entities.
 
 ### `EntityDependencyResolver`
 Takes entity metadata, builds a directed graph from FK relationships, returns forward and reverse topological order.
@@ -124,7 +164,7 @@ Takes entity metadata, builds a directed graph from FK relationships, returns fo
 Loads PII fields from markdown file. Masks values based on field name heuristics (email vs phone vs name vs address). Idempotent.
 
 ### `CopyOrchestrator`
-Coordinates the full flow: prompt → detect PII → resolve order → truncate → copy. Reports progress per entity.
+Coordinates the full flow: prompt → detect PII → resolve anchors → resolve order → truncate → copy → reassign roles. Reports progress per entity.
 
 ## Error Handling
 

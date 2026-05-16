@@ -208,3 +208,51 @@ class EntityDependencyResolver:
 
         self.forward_order = result
         self.reverse_order = list(reversed(result))
+
+
+class AnchorMapper:
+    def __init__(self, source: CrmConnection, target: CrmConnection,
+                 config: Dict[str, Dict]):
+        self._guid_map: Dict[str, str] = {}
+        self._anchor_entities: set = set()
+        for entity_name, cfg in config.items():
+            self._anchor_entities.add(entity_name)
+            src_records = source.query_all(
+                source.get_entity_set_name(entity_name),
+                select=cfg["pk"],
+                filter=cfg.get("source_filter"),
+            )
+            tgt_records = target.query_all(
+                target.get_entity_set_name(entity_name),
+                select=cfg["pk"],
+                filter=cfg.get("target_filter"),
+            )
+            pk = cfg["pk"]
+            src_lookup = {r[pk]: r for r in src_records}
+            tgt_lookup = {r[pk]: r for r in tgt_records}
+            for src_guid in src_lookup:
+                if src_guid in tgt_lookup:
+                    self._guid_map[src_guid] = src_guid
+                else:
+                    src_name = src_lookup[src_guid].get("name", "")
+                    if len(tgt_records) == 1:
+                        self._guid_map[src_guid] = tgt_records[0][pk]
+                    else:
+                        raise ValueError(
+                            f"Cannot map {entity_name} GUID {src_guid} "
+                            f"('{src_name}') — found {len(tgt_records)} target candidates"
+                        )
+
+    def lookup(self, source_guid: str) -> Optional[str]:
+        return self._guid_map.get(source_guid)
+
+    def is_anchor_entity(self, entity_name: str) -> bool:
+        return entity_name in self._anchor_entities
+
+    def remap(self, record: Dict[str, Any], entity_metadata: Dict[str, Any]):
+        fk_map = entity_metadata.get("resolved_fks", {})
+        for fk_field, referenced_entities in fk_map.items():
+            if any(e in self._anchor_entities for e in referenced_entities):
+                src_val = record.get(fk_field)
+                if src_val and src_val in self._guid_map:
+                    record[fk_field] = self._guid_map[src_val]

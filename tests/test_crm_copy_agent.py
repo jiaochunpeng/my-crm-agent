@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import patch, MagicMock
 from tests.conftest import FAKE_SOURCE_CRM, FAKE_TARGET_CRM
-from crm_copy_agent import CrmConnection, AuthError, EntityDependencyResolver
+from crm_copy_agent import CrmConnection, AuthError, EntityDependencyResolver, AnchorMapper
 
 
 class TestCrmConnection:
@@ -176,3 +176,93 @@ class TestEntityDependencyResolver:
         resolver = EntityDependencyResolver(metadata)
         assert resolver.forward_order == ["a", "b", "c"]
         assert resolver.reverse_order == ["c", "b", "a"]
+
+
+class TestAnchorMapper:
+    def test_builds_guid_map(self, mock_env_vars):
+        source = CrmConnection.from_env("SOURCE")
+        target = CrmConnection.from_env("TARGET")
+        config = {
+            "organization": {
+                "source_filter": None,
+                "target_filter": None,
+                "pk": "organizationid",
+            },
+        }
+        with patch.object(source, "query_all") as mock_src, \
+             patch.object(source, "get_entity_set_name", return_value="organizations") as mock_src_esn, \
+             patch.object(target, "query_all") as mock_tgt, \
+             patch.object(target, "get_entity_set_name", return_value="organizations") as mock_tgt_esn:
+            mock_src.return_value = [{"organizationid": "src-org-guid", "name": "Org1"}]
+            mock_tgt.return_value = [{"organizationid": "tgt-org-guid", "name": "Org1"}]
+            mapper = AnchorMapper(source, target, config)
+            assert mapper.lookup("src-org-guid") == "tgt-org-guid"
+            assert mapper.lookup("non-existent") is None
+
+    def test_multiple_anchors(self, mock_env_vars):
+        source = CrmConnection.from_env("SOURCE")
+        target = CrmConnection.from_env("TARGET")
+        config = {
+            "organization": {"source_filter": None, "target_filter": None, "pk": "organizationid"},
+            "businessunit": {
+                "source_filter": "parentbusinessunitid eq null",
+                "target_filter": "parentbusinessunitid eq null",
+                "pk": "businessunitid",
+            },
+        }
+        with patch.object(source, "query_all") as mock_src, \
+             patch.object(source, "get_entity_set_name", side_effect=["organizations", "businessunits"]), \
+             patch.object(target, "query_all") as mock_tgt, \
+             patch.object(target, "get_entity_set_name", side_effect=["organizations", "businessunits"]):
+            mock_src.side_effect = [
+                [{"organizationid": "src-org"}],
+                [{"businessunitid": "src-bu"}],
+            ]
+            mock_tgt.side_effect = [
+                [{"organizationid": "tgt-org"}],
+                [{"businessunitid": "tgt-bu"}],
+            ]
+            mapper = AnchorMapper(source, target, config)
+            assert mapper.lookup("src-org") == "tgt-org"
+            assert mapper.lookup("src-bu") == "tgt-bu"
+
+    def test_remap_fk_fields(self, mock_env_vars):
+        source = CrmConnection.from_env("SOURCE")
+        target = CrmConnection.from_env("TARGET")
+        config = {
+            "organization": {"source_filter": None, "target_filter": None, "pk": "organizationid"},
+        }
+        with patch.object(source, "query_all") as mock_src, \
+             patch.object(source, "get_entity_set_name", return_value="organizations"), \
+             patch.object(target, "query_all") as mock_tgt, \
+             patch.object(target, "get_entity_set_name", return_value="organizations"):
+            mock_src.return_value = [{"organizationid": "src-org"}]
+            mock_tgt.return_value = [{"organizationid": "tgt-org"}]
+            mapper = AnchorMapper(source, target, config)
+            metadata = {
+                "resolved_fks": {
+                    "organizationid": ["organization"],
+                }
+            }
+            record = {"name": "Test", "organizationid": "src-org"}
+            mapper.remap(record, metadata)
+            assert record["organizationid"] == "tgt-org"
+            assert record["name"] == "Test"
+
+    def test_remap_only_matching_fks(self, mock_env_vars):
+        source = CrmConnection.from_env("SOURCE")
+        target = CrmConnection.from_env("TARGET")
+        config = {
+            "organization": {"source_filter": None, "target_filter": None, "pk": "organizationid"},
+        }
+        with patch.object(source, "query_all") as mock_src, \
+             patch.object(source, "get_entity_set_name", return_value="organizations"), \
+             patch.object(target, "query_all") as mock_tgt, \
+             patch.object(target, "get_entity_set_name", return_value="organizations"):
+            mock_src.return_value = [{"organizationid": "src-org"}]
+            mock_tgt.return_value = [{"organizationid": "tgt-org"}]
+            mapper = AnchorMapper(source, target, config)
+            metadata = {"resolved_fks": {}}
+            record = {"name": "Test", "ownerid": "some-guid"}
+            mapper.remap(record, metadata)
+            assert record["ownerid"] == "some-guid"

@@ -1,10 +1,116 @@
-# Agent Rules
+# my-crm-agent
 
-## Tool Usage
+Dynamics 365 CRM agent powered by OpenCode + FastMCP, with multi-profile connection support.
 
-- Always use the MCP tools defined in `.agents/mcp/crmagent.py` to interact with Dynamics CRM. Never call the CRM Web API (`crm_request`) directly.
-- If no existing tool can fulfill a request, inform the user and let them decide whether to generate a script to extend functionality.
-- Available tools: `list_entities`, `get_entity_metadata`, `query_records`, `create_record`, `update_record`, `get_custom_entities_metadata`, `get_crm_notes`, `get_crm_emails`, `get_crm_phonecalls`, `get_crm_phonecalls_transcript`, `mask_pii_entity`, `mask_pii_all`, `run_crm_copy`, `truncate_target`.
+## Project structure
+
+| Path | Purpose |
+|------|---------|
+| `.agents/mcp/crmagent.py` | MCP server — CRM operations via connection profiles |
+| `.agents/mcp/crm-profiles.ini` | Connection profiles (profile name → CRM credentials) |
+| `.agents/skills/` | Skills: `crm-copy`, `crm-pii-mask`, `dynamics-crm-query`, `pii-detector-crm`, `cx-data-load`, `cx-data-curate`, `llm-wiki` |
+| `AGENTS.md` | Agent instructions, session flow, safety constraints |
+| `data/cx-data/` | Raw and curated CX data |
+| `wiki/` | CRM instance wikis (per-profile entity metadata, schema docs) |
+
+## Connection profiles (`crm-profiles.ini`)
+
+Each section = a **profile name**. Keys are Dynamics 365 CRM connection parameters.
+
+```ini
+[Production-UAT]
+tenant_id = 0d9d070f-a224-4c77-a434-892d3cd3577d
+client_id = fa2e64ae-88c9-40ae-acbc-684dfdc38689
+client_secret = REPLACE_ME
+crm_url = https://iscuuat.crm3.dynamics.com
+```
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `tenant_id` | Yes | Azure AD tenant ID |
+| `client_id` | Yes | App registration client ID |
+| `client_secret` | Yes | App registration client secret |
+| `crm_url` | Yes | Dynamics 365 org URL |
+
+## Session start flow — IMPORTANT: Execute immediately
+
+On every session start, you MUST execute this flow **as your very first action**, before responding to any user input. Do not answer questions, do not perform any other task, until Steps 1-6 are complete.
+
+### Step 1 — Greeting
+
+Say:
+> I'm your CRM assistant. Here's what I can help with:
+> - **Query & explore** — browse entities, search records, view metadata
+> - **PII detection & masking** — identify and sanitize sensitive data
+> - **CRM copy** — copy data between environments
+> - **Sentiment analysis** — analyze CX data for pain points and trends
+>
+> Which CRM environment would you like to connect to?
+
+### Step 2 — Show available profiles
+
+Call `list_crm_profiles()`. Present the result as a numbered list. If no profiles exist, offer to register one.
+
+### Step 3 — Ask user to choose
+
+Prompt the user with three options:
+1. Pick an existing profile by name
+2. **Register a new profile** — ask for `profile_name`, `tenant_id`, `client_id`, `client_secret`, `crm_url`, then call `register_crm_profile(...)`
+3. Re-display the list
+
+### Step 4 — Connect
+
+Call `connect_crm_profile("<chosen_profile_name>")`.
+
+- If the result starts with `[ERROR]`, display the error reason and go back to Step 2.
+- If the result starts with `[OK]`, display the success message verbatim (e.g. `[OK] Connected to 'Production-UAT' (https://iscuuat.crm3.dynamics.com)`). Then proceed to Step 5.
+
+### Step 5 — Confirm connection
+
+Call `list_entities()` and display the first 5 entity names to confirm connectivity:
+```
+> Connected entities: account, contact, lead, systemuser, ...
+```
+
+### Step 6 — Ready
+
+Say "Ready to help! Type `/help` to view capabilities anytime, or `/crm-status` to check your connection."
+
+## Session rules
+
+1. Follow the session start flow above as your first action — do not respond to any user message until Steps 1-6 are complete.
+2. **Confirm destructive operations** — Before executing any `update_record`, `delete_record`, `mask_pii_entity`, or `truncate_target`, show the full details of what will change and wait for the user to explicitly say "execute", "confirm", or "OK" before calling the tool.
+3. `/crm-status` — call `get_active_profile()` to check current connection.
+4. `/help` — list all MCP tools and loaded skills.
+5. **Use MCP tools** — Always use MCP tools defined in `crmagent.py`. Never call `crm_request` directly.
+6. **Case-insensitive matching** — CRM logical names are case-insensitive. When matching entity names, field names, or profile names from user input, always match case-insensitively against wiki entries, entity lists, and metadata.
+
+## CRM Wiki (Metadata Source of Truth)
+
+Metadata for each CRM instance is stored in `wiki/{prefer name}/`.
+
+| Location | Contents |
+|----------|----------|
+| `wiki/{name}/index.md` | Entity index table with entity-level info (description, primary ID, primary display column, change tracking, attribute count) and links to JSON files |
+| `wiki/{name}/{logical}.json` | Per-entity JSON file with simplified attribute metadata (logical_name, schema_name, display_name, description, attribute_type, attribute_type_name, required_level) |
+
+**Metadata query rule**: When a user asks about entity/table structure, fields/columns, or metadata (e.g., "what fields are on contact?", "is there a column called X?", "what type is field Y?"):
+1. FIRST check `wiki/` — find the appropriate instance's wiki
+2. If the wiki file exists, answer from the wiki — **do not call the CRM API**
+3. If the wiki file does not exist, fall back to `get_entity_metadata()`
+4. When matching entity names, field names, profile names from user input, always match against wiki entries case-insensitively
+
+This applies to all metadata questions: entity listing, field definitions, data types, descriptions, required levels, etc.
+
+## Profile management
+
+- `list_crm_profiles()` — List all saved profiles
+- `register_crm_profile(profile_name, tenant_id, client_id, client_secret, crm_url)` — Add a new profile
+- `remove_crm_profile(profile_name)` — Delete a profile
+- `connect_crm_profile(profile_name)` — Switch active connection
+- `get_active_profile()` — Show current connection
+
+If no profile is explicitly connected, `crmagent.py` falls back to hardcoded credentials embedded in the script (Production-UAT).
 
 ## Ambiguity
 
@@ -74,3 +180,33 @@ After curation completes, read the newly created curated files and answer the us
 - **Empty data**: Even when MCP tools return no data, create blank JSON (`[]`) in raw and blank markdown in curated
 - **No timestamp tracking files**: `latest-load-time.json` and `latest-curate-time.json` are no longer used
 - **Type names**: `email`, `phone-calls-notes`, `member-notes`, `phone-call-transcripts` (hyphenated, lowercase)
+
+## Tools
+
+| Tool | Category | Use |
+|------|----------|-----|
+| `list_crm_profiles()` | Profile | List saved CRM connection profiles |
+| `register_crm_profile(...)` | Profile | Add a new connection profile |
+| `remove_crm_profile(...)` | Profile | Delete a connection profile |
+| `connect_crm_profile(...)` | Profile | Switch active connection |
+| `get_active_profile()` | Profile | Show current connection |
+| `list_entities()` | Metadata | List all CRM entities/tables |
+| `get_entity_metadata(entity_name)` | Metadata | Get entity attributes and FK relationships |
+| `get_custom_entities_metadata()` | Metadata | List custom entities only |
+| `query_records(entity, select, filter, top)` | Query | Search records via OData |
+| `create_record(entity, data)` | CRUD | Create a new record |
+| `update_record(entity, id, data)` | CRUD | Update an existing record |
+| `get_crm_notes(timestamp)` | Data | Retrieve CRM notes/annotations |
+| `get_crm_emails(timestamp)` | Data | Retrieve CRM emails |
+| `get_crm_phonecalls(timestamp)` | Data | Retrieve CRM phone calls |
+| `get_crm_phonecalls_transcript(timestamp)` | Data | Retrieve phone call transcripts |
+| `mask_pii_entity(entity, mode)` | PII | Mask PII for a specific entity |
+| `mask_pii_all(mode)` | PII | Mask PII across all entities |
+| `run_crm_copy(mask_pii, ...)` | Copy | Full CRM-to-CRM data copy |
+| `truncate_target(...)` | Copy | Bulk-delete target environment |
+
+## Output Style
+
+Keep responses concise. When displaying query results, use Markdown tables by default.
+
+> Tip: Type `/help` to view capabilities anytime. Type `/crm-status` to check connection.

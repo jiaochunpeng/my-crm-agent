@@ -6,3 +6,4 @@ docs/
 .agents/mcp/*.pyc
 scripts/
 wiki/
+crm-profiles.ini

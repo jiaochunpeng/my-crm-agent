@@ -6,6 +6,7 @@ import enum
 import json
 import uuid
 import base64
+import configparser
 import requests
 from typing import List, Dict, Any, Optional, Tuple
 from msal import ConfidentialClientApplication
@@ -19,34 +20,52 @@ CLIENT_ID = "fa2e64ae-88c9-40ae-acbc-684dfdc38689"
 CLIENT_SECRET = "REPLACE_ME"
 CRM_URL = "https://iscuuat.crm3.dynamics.com"
 
+# ── Profile System ──────────────────────────────────────────────────────────
+
+PROFILES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "crm-profiles.ini")
+ACTIVE_PROFILE_ENV = "CRM_ACTIVE_PROFILE"
+
+
+def _load_profiles() -> configparser.ConfigParser:
+    config = configparser.ConfigParser()
+    if os.path.exists(PROFILES_FILE):
+        config.read(PROFILES_FILE)
+    return config
+
+
+def _save_profiles(config: configparser.ConfigParser):
+    with open(PROFILES_FILE, "w") as f:
+        config.write(f)
+
+
+def _get_active_connection() -> "CrmConnection":
+    """Return a CrmConnection for the active profile, falling back to hardcoded defaults."""
+    active = os.environ.get(ACTIVE_PROFILE_ENV)
+    if active:
+        config = _load_profiles()
+        if active in config:
+            p = config[active]
+            return CrmConnection(
+                tenant_id=p.get("tenant_id", ""),
+                client_id=p.get("client_id", ""),
+                client_secret=p.get("client_secret", ""),
+                crm_url=p.get("crm_url", ""),
+            )
+    return CrmConnection.from_hardcoded()
+
 SYSTEMUSER_LOGIN_FIELDS = {"internalemailaddress", "domainname"}
 DEFAULT_ALLOWLIST = ["account", "contact", "lead", "systemuser", "role", "team", "businessunit", "queue"]
 DEFAULT_BLOCKLIST = []
 
 
 def get_access_token() -> str:
-    authority = f"https://login.microsoftonline.com/{TENANT_ID}"
-    app = ConfidentialClientApplication(CLIENT_ID, client_credential=CLIENT_SECRET, authority=authority)
-    scope = [f"{CRM_URL}/.default"]
-    result = app.acquire_token_for_client(scopes=scope)
-    if "access_token" in result:
-        return result["access_token"]
-    raise Exception(f"Could not acquire token: {result.get('error_description')}")
+    conn = _get_active_connection()
+    return conn._get_token()
 
 
 def crm_request(method: str, path: str, data: Optional[Dict] = None) -> Any:
-    token = get_access_token()
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "OData-MaxVersion": "4.0",
-        "OData-Version": "4.0",
-        "Accept": "application/json",
-        "Content-Type": "application/json; charset=utf-8",
-    }
-    url = f"{CRM_URL}/api/data/v9.2/{path}"
-    response = requests.request(method, url, headers=headers, json=data)
-    response.raise_for_status()
-    return response.json() if response.text else None
+    conn = _get_active_connection()
+    return conn.request(method, path, data=data)
 
 
 class AuthError(Exception):
@@ -90,7 +109,7 @@ class CrmConnection:
             return self._token
         authority = f"https://login.microsoftonline.com/{self.tenant_id}"
         app = ConfidentialClientApplication(
-            self.tenant_id, client_credential=self.client_secret, authority=authority
+            self.client_id, client_credential=self.client_secret, authority=authority
         )
         result = app.acquire_token_for_client(scopes=[f"{self.crm_url}/.default"])
         if "access_token" in result:
@@ -619,7 +638,115 @@ def _resolve_fk_relationships(data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # =============================================================================
-# MCP Tools
+# MCP Tools — Profile Management
+# =============================================================================
+
+
+@mcp.tool()
+def list_crm_profiles() -> List[Dict[str, str]]:
+    """
+    List all saved CRM connection profiles.
+
+    Returns:
+        List[Dict[str, str]]: Each profile with profile_name and crm_url.
+    """
+    config = _load_profiles()
+    return [
+        {"profile_name": s, "crm_url": config[s].get("crm_url", "")}
+        for s in config.sections()
+    ]
+
+
+@mcp.tool()
+def register_crm_profile(profile_name: str, tenant_id: str, client_id: str,
+                         client_secret: str, crm_url: str) -> str:
+    """
+    Register a new CRM connection profile.
+
+    Args:
+        profile_name (str): A friendly name for this profile (e.g., "UAT", "Production").
+        tenant_id (str): Azure AD tenant ID.
+        client_id (str): App registration client ID.
+        client_secret (str): App registration client secret.
+        crm_url (str): Dynamics 365 CRM org URL (e.g., 'https://org.crm3.dynamics.com').
+
+    Returns:
+        str: Success or error message.
+    """
+    config = _load_profiles()
+    config[profile_name] = {
+        "tenant_id": tenant_id,
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "crm_url": crm_url,
+    }
+    _save_profiles(config)
+    return f"Profile '{profile_name}' registered successfully."
+
+
+@mcp.tool()
+def remove_crm_profile(profile_name: str) -> str:
+    """
+    Remove a CRM connection profile by name.
+
+    Args:
+        profile_name (str): The profile name to remove.
+
+    Returns:
+        str: Success or error message.
+    """
+    config = _load_profiles()
+    if profile_name not in config:
+        return f"Profile '{profile_name}' not found."
+    config.remove_section(profile_name)
+    _save_profiles(config)
+    return f"Profile '{profile_name}' removed."
+
+
+@mcp.tool()
+def connect_crm_profile(profile_name: str) -> str:
+    """
+    Connect to a CRM profile and set it as the active connection for this session.
+
+    Tests the connection by acquiring an access token.
+
+    Args:
+        profile_name (str): The profile name to connect to (see list_crm_profiles()).
+
+    Returns:
+        str: '[OK] Connected to ...' on success, '[ERROR] ...' on failure.
+    """
+    config = _load_profiles()
+    if profile_name not in config:
+        return f"[ERROR] Profile '{profile_name}' not found. Use list_crm_profiles() to see available profiles."
+    os.environ[ACTIVE_PROFILE_ENV] = profile_name
+    try:
+        conn = _get_active_connection()
+        conn._get_token()
+        return f"[OK] Connected to '{profile_name}' ({config[profile_name]['crm_url']})"
+    except Exception as e:
+        return f"[ERROR] Connection failed: {e}"
+
+
+@mcp.tool()
+def get_active_profile() -> Dict[str, str]:
+    """
+    Show the currently active CRM profile.
+
+    Returns:
+        Dict[str, str]: Active profile name and its CRM URL (or hardcoded fallback info).
+    """
+    active = os.environ.get(ACTIVE_PROFILE_ENV, "")
+    if not active:
+        return {"active_profile": "(none — using hardcoded defaults)", "crm_url": CRM_URL}
+    config = _load_profiles()
+    if active in config:
+        return {"active_profile": active, "crm_url": config[active].get("crm_url", "")}
+    return {"active_profile": active, "crm_url": "(profile not found in file)"}
+
+
+# =============================================================================
+# MCP Tools — Data Operations
 # =============================================================================
 
 
@@ -629,20 +756,24 @@ def list_entities(customized_entities: bool = True) -> List[Dict[str, str]]:
     List all available entities (tables) in the CRM system.
 
     Returns:
-        List[Dict[str, str]]: A list of dictionaries containing 'LogicalName' and 'DisplayName'.
+        List[Dict[str, str]]: A list of dictionaries containing 'LogicalName',
+                              'DisplayName', and 'Description'.
     """
-    path = "EntityDefinitions?$select=LogicalName,DisplayName"
+    path = "EntityDefinitions?$select=LogicalName,DisplayName,Description"
     data = crm_request("GET", path)
 
-    def _get_display_name(e):
-        display_name = e.get("DisplayName")
-        if not display_name:
+    def _get_label(obj):
+        if not obj:
             return "N/A"
-        labels = display_name.get("LocalizedLabels", [])
+        labels = obj.get("LocalizedLabels", [])
         return labels[0].get("Label", "N/A") if labels else "N/A"
 
     return [
-        {"LogicalName": e["LogicalName"], "DisplayName": _get_display_name(e)}
+        {
+            "LogicalName": e["LogicalName"],
+            "DisplayName": _get_label(e.get("DisplayName")),
+            "Description": _get_label(e.get("Description")),
+        }
         for e in data.get("value", [])
     ]
 
@@ -650,7 +781,9 @@ def list_entities(customized_entities: bool = True) -> List[Dict[str, str]]:
 @mcp.tool()
 def get_entity_metadata(entity_name: str) -> Dict[str, Any]:
     """
-    Retrieve full metadata for a specific entity, including attributes/fields.
+    Retrieve full metadata for a specific entity, including attributes/fields
+    with rich property details (descriptions, types, constraints, flags).
+
     Also resolves FK names for all lookup-type attributes.
 
     Args:
@@ -658,14 +791,39 @@ def get_entity_metadata(entity_name: str) -> Dict[str, Any]:
 
     Returns:
         Dict[str, Any]: Metadata details including Attributes, ManyToOneRelationships (FKs),
-                        and resolved_fks (attribute → referenced entity lookup map).
+                        resolved_fks (attribute → referenced entity lookup map),
+                        EntitySetName, ChangeTrackingEnabled, PrimaryNameAttribute,
+                        PrimaryIdAttribute.
     """
+    attr_select = (
+        "LogicalName,SchemaName,DisplayName,Description,"
+        "AttributeType,AttributeTypeName,RequiredLevel,"
+        "IsPrimaryId,IsPrimaryName,IsCustomAttribute,"
+        "IsValidForCreate,IsValidForUpdate,IsValidForRead,"
+        "IsAuditEnabled,IsSecured,IsSearchable,IsFilterable,"
+        "IsSortableEnabled,SourceType,DeprecatedVersion,"
+        "AutoNumberFormat,LinkedAttributeId"
+    )
     path = (
         f"EntityDefinitions(LogicalName='{entity_name}')"
-        f"?$expand=Attributes($select=LogicalName,DisplayName,AttributeType),"
+        f"?$expand=Attributes($select={attr_select}),"
         f"ManyToOneRelationships($select=ReferencingAttribute,ReferencedEntity)"
     )
     data = crm_request("GET", path)
+    # Also fetch entity-level metadata
+    try:
+        extra = crm_request(
+            "GET",
+            f"EntityDefinitions(LogicalName='{entity_name}')"
+            f"?$select=EntitySetName,ChangeTrackingEnabled,PrimaryNameAttribute,PrimaryIdAttribute"
+        )
+        if extra:
+            data["EntitySetName"] = extra.get("EntitySetName")
+            data["ChangeTrackingEnabled"] = extra.get("ChangeTrackingEnabled")
+            data["PrimaryNameAttribute"] = extra.get("PrimaryNameAttribute")
+            data["PrimaryIdAttribute"] = extra.get("PrimaryIdAttribute")
+    except Exception:
+        pass
     return _resolve_fk_relationships(data)
 
 
@@ -706,16 +864,18 @@ def create_record(entity_collection_name: str, record_data: Dict[str, Any]) -> s
     Returns:
         str: Success message or the ID of the created record.
     """
-    token = get_access_token()
+    conn = _get_active_connection()
+    token = conn._get_token()
     headers = {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
         "Prefer": "return=representation",
     }
-    url = f"{CRM_URL}/api/data/v9.2/{entity_collection_name}"
-    response = requests.post(url, headers=headers, json=record_data)
-    response.raise_for_status()
-    return f"Successfully created record. ID: {response.json().get('accountid', 'Created')}"
+    result = conn.request("POST", entity_collection_name, data=record_data, headers=headers)
+    # Find the ID field dynamically (ends in 'id' or 'Id')
+    id_field = next((k for k in result if k.lower().endswith("id")), None)
+    record_id = result[id_field] if id_field else "Created"
+    return f"Successfully created record. ID: {record_id}"
 
 
 @mcp.tool()
@@ -784,7 +944,7 @@ def get_crm_notes(timestamp: str, top: int = 5000) -> List[Dict[str, Any]]:
         List[Dict[str, Any]]: List of annotation records with fields: annotationid, subject,
                               notetext, createdon, modifiedon, _objectid_value, objecttypecode.
     """
-    filter_str = f"modifiedon ge {timestamp}"
+    filter_str = f"notetext ne '' and objecttypecode eq 2 and modifiedon ge {timestamp}"
     select_str = "annotationid,subject,notetext,createdon,modifiedon,_objectid_value,objecttypecode"
     path = f"annotations?$select={select_str}&$filter={filter_str}&$top={top}"
     result = crm_request("GET", path)

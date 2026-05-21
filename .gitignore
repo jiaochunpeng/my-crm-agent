@@ -4,3 +4,5 @@ venv/
 docs/
 .agents/mcp/__pycache__/
 .agents/mcp/*.pyc
+scripts/
+wiki/

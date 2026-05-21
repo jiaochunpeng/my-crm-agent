@@ -2,5 +2,5 @@ data/
 tests/
 venv/
 docs/
-mcp/__pycache__/
-mcp/*.pyc
+.agents/mcp/__pycache__/
+.agents/mcp/*.pyc

@@ -1,3 +1,6 @@
 data/
 tests/
 venv/
+docs/
+mcp/__pycache__/
+mcp/*.pyc

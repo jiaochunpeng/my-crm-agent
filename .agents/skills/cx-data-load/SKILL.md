@@ -1,56 +1,81 @@
----
-name: cx-data-load
-description: Load notes, emails, and phonecalls incrementally from Dynamics CRM via MCP tools. Use when user requests data ingestion from CRM, or when analysis/curation needs fresh CRM data.
----
-
-# CX Data Load
+# Skill: cx-data-load
 
 ## Prerequisites
 
 - Dynamics CRM MCP server must be connected
 - `data/cx-data/raw/` directory should exist in the project root
 
+## Type Mapping
+
+| Type | MCP Tool | Filter Field |
+|------|----------|-------------|
+| `email` | `get_crm_emails(timestamp)` | `modifiedon` |
+| `phone-calls-notes` | `get_crm_phonecalls(timestamp)` | `modifiedon` |
+| `member-notes` | `get_crm_notes(timestamp)` | `modifiedon` |
+| `phone-call-transcripts` | `get_crm_phonecalls_transcript(timestamp)` | `createdon` |
+
 ## Instructions
 
-### Step 1: Get Latest Load Timestamp
+### Step 1: Receive Parameters
 
-Read the latest load timestamp from `data/cx-data/raw/latest-load-time.json`:
+Accept a JSON array of load requests:
+
+```json
+[
+  {"type": "email", "yearMonth": "2026-01"},
+  {"type": "email", "yearMonth": "2026-02"},
+  {"type": "phone-call-transcripts", "yearMonth": "2026-01"}
+]
+```
+
+- `type` must be one of: `email`, `phone-calls-notes`, `member-notes`, `phone-call-transcripts`
+- `yearMonth` format: `yyyy-mm` (e.g., `2026-01`, `2026-05`)
+
+### Step 2: Load Data Per Request
+
+For each request in the array:
+
+**2a. Determine the date range.**
+- `startDate`: first day of the month at midnight — `{yearMonth}-01T00:00:00Z`
+- Pass this as the `timestamp` parameter to the MCP tool.
+
+**2b. Call the MCP tool.**
+Use the type mapping table above to pick the correct tool. Pass `startDate` as the `timestamp` argument.
+
+**2c. Filter records client-side.**
+Only keep records where the filter field (`modifiedon` or `createdon`) falls within the target month (`{yearMonth}-01` to `{yearMonth}-31`). This prevents bleed-over from later months.
+
+**2d. Save raw JSON.**
+Write the (possibly empty) array to:
+```
+data/cx-data/raw/{type}/{yearMonth}/data.json
+```
+
+- The directory `data/cx-data/raw/{type}/{yearMonth}/` must be created if it does not exist.
+- If the MCP tool returns no records, write an empty JSON array `[]` to `data.json`.
+
+### Step 3: Report Results
+
+After processing all requests, report to the caller:
+
+- Which type+yearMonth combinations were loaded
+- How many records were stored for each
+- Any errors (e.g., MCP tool failures)
+
+Return the results as JSON for downstream processing:
 
 ```json
 {
-  "timestamp": {
-    "latest-load-time": "1900-01-01T00:00:00Z"
-  }
+  "loaded": [
+    {"type": "email", "yearMonth": "2026-01", "recordCount": 12},
+    {"type": "phone-call-transcripts", "yearMonth": "2026-01", "recordCount": 0}
+  ],
+  "errors": []
 }
 ```
 
-- If the file does not exist, create it with `latest-load-time` set to `1900-01-01T00:00:00Z`.
-- The timestamp is used as the `modifiedon` filter for incremental loading.
-
-### Step 2: Call MCP Tools
-
-Call the following MCP tools, passing the timestamp from Step 1 as the `timestamp` argument:
-
-1. `get_crm_notes(timestamp)` — returns notes as JSON
-2. `get_crm_emails(timestamp)` — returns emails as JSON
-3. `get_crm_phonecalls(timestamp)` — returns phone calls as JSON
-
-### Step 3: Dump Raw Data
-
-For each data type, write the JSON response to a file in `data/cx-data/raw/`:
-
-- File naming pattern: `{type}-{yyyymmddHHMMSS}.json`
-- Current timestamp format: 14 digits (e.g., `20260515154800`)
-- Examples:
-  - `notes-20260515154800.json`
-  - `emails-20260515154800.json`
-  - `phonecalls-20260515154800.json`
-
-### Step 4: Update Load Timestamp
-
-Overwrite `latest-load-time` in `data/cx-data/raw/latest-load-time.json` with the current timestamp (same value used in Step 3).
-
 ## Notes
 
-- Always run load before curation to ensure data is fresh
-- The raw directory will accumulate historical JSON files over time
+- There is **no** `latest-load-time.json`. Each load is scoped to specific type+month pairs.
+- The raw directory structure is: `raw/{type}/{yearMonth}/data.json`
+- Even when the MCP tool returns zero records, a blank JSON file (`[]`) is created so the curation step knows the month was attempted.

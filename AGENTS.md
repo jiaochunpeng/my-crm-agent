@@ -15,3 +15,62 @@
 - When a user gives an **ambiguous date** (e.g., "05/06"), confirm whether it's M/D or D/M format.
 - When a user asks for data export, confirm the desired **format** (JSON, CSV, grouped, flat, etc.).
 - When a user refers to an entity by a **plural or display name** (e.g., "phone calls"), confirm the logical name (`phonecall` vs `phonecalls`).
+
+## Sentiment & Pain-Point Query Workflow
+
+When the user asks about **sentiment, pain points, common issues, or complaints** in CRM data:
+
+### Step 1: Ask for Scope
+
+Ask the user to choose:
+1. **Time range**: "this year", "last X months", "last year", or custom
+2. **Type(s)**: `email`, `phone-calls-notes`, `member-notes`, `phone-call-transcripts`, or `all`
+
+### Step 2: Convert to Month Range
+
+Convert the time range to `yyyy-mm` strings based on the current date (2026-05-21):
+- "this year" → `2026-01` through `2026-05`
+- "last X months" → current month minus X through current month
+- "last year" → `2025-01` through `2025-12`
+- custom → parse accordingly
+
+### Step 3: Check Curated Files
+
+For each combination of type × month, check if:
+```
+data/cx-data/curated/{type}/{yyyy-mm}.md
+```
+
+**If ALL months for ALL requested types exist** → read them and answer the user's question directly.
+
+**If some are missing** → report which type+month pairs are missing and ask:
+> "The following data is missing: [list]. Would you like to refresh (load from CRM)?"
+
+### Step 4: Handle User Response
+
+- **If user says no** → use whatever curated files exist to answer.
+- **If user says yes** → proceed to Step 5.
+
+### Step 5: Trigger Load → Curate Pipeline
+
+Build a JSON array of missing `{type, yearMonth}` pairs and pass it to `cx-data-load`:
+
+```
+cx-data-load receives: [{"type": "email", "yearMonth": "2026-01"}, {"type": "phone-call-transcripts", "yearMonth": "2026-01"}]
+```
+
+After `cx-data-load` completes and returns results, pass the same array to `cx-data-curate`:
+
+```
+cx-data-curate receives: [{"type": "email", "yearMonth": "2026-01"}, {"type": "phone-call-transcripts", "yearMonth": "2026-01"}]
+```
+
+After curation completes, read the newly created curated files and answer the user's question.
+
+### Data Storage Rules
+
+- **Raw**: `data/cx-data/raw/{type}/{yyyy-mm}/data.json` — per-type per-month JSON files
+- **Curated**: `data/cx-data/curated/{type}/{yyyy-mm}.md` — per-type per-month markdown files
+- **Empty data**: Even when MCP tools return no data, create blank JSON (`[]`) in raw and blank markdown in curated
+- **No timestamp tracking files**: `latest-load-time.json` and `latest-curate-time.json` are no longer used
+- **Type names**: `email`, `phone-calls-notes`, `member-notes`, `phone-call-transcripts` (hyphenated, lowercase)

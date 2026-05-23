@@ -9,7 +9,7 @@ import base64
 import configparser
 import requests
 from typing import List, Dict, Any, Optional, Tuple
-from msal import ConfidentialClientApplication
+from msal import ConfidentialClientApplication, PublicClientApplication, SerializableTokenCache
 from faker import Faker
 from fastmcp import FastMCP
 
@@ -22,7 +22,7 @@ CRM_URL = "https://iscuuat.crm3.dynamics.com"
 
 # ── Profile System ──────────────────────────────────────────────────────────
 
-PROFILES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "crm-profiles.ini")
+PROFILES_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "crm-profiles.ini")
 ACTIVE_PROFILE_ENV = "CRM_ACTIVE_PROFILE"
 
 
@@ -50,6 +50,7 @@ def _get_active_connection() -> "CrmConnection":
                 client_id=p.get("client_id", ""),
                 client_secret=p.get("client_secret", ""),
                 crm_url=p.get("crm_url", ""),
+                auth_type=p.get("auth_type", "client_credentials"),
             )
     return CrmConnection.from_hardcoded()
 
@@ -73,12 +74,15 @@ class AuthError(Exception):
 
 
 class CrmConnection:
-    def __init__(self, tenant_id: str, client_id: str, client_secret: str, crm_url: str):
+    def __init__(self, tenant_id: str, client_id: str, client_secret: str, crm_url: str,
+                 auth_type: str = "client_credentials"):
         self.tenant_id = tenant_id
         self.client_id = client_id
         self.client_secret = client_secret
         self.crm_url = crm_url.rstrip("/")
+        self.auth_type = auth_type
         self._token: Optional[str] = None
+        self._token_cache: Optional[SerializableTokenCache] = None
 
     @classmethod
     def from_env(cls, prefix: str = "CRM") -> "CrmConnection":
@@ -108,6 +112,39 @@ class CrmConnection:
         if self._token:
             return self._token
         authority = f"https://login.microsoftonline.com/{self.tenant_id}"
+        if self.auth_type == "user":
+            cache_path = os.path.join(os.path.dirname(PROFILES_FILE), ".crm_token_cache.bin")
+            self._token_cache = SerializableTokenCache()
+            if os.path.exists(cache_path):
+                self._token_cache.deserialize(open(cache_path, "r").read())
+            app = PublicClientApplication(
+                self.client_id, authority=authority, token_cache=self._token_cache,
+            )
+            accounts = app.get_accounts()
+            result = None
+            if accounts:
+                result = app.acquire_token_silent(
+                    scopes=[f"{self.crm_url}/.default"], account=accounts[0],
+                )
+            if not result or "access_token" not in result:
+                flow = app.initiate_device_flow(scopes=[f"{self.crm_url}/.default"])
+                if "user_code" not in flow:
+                    raise AuthError(f"Device flow failed: {flow.get('error_description')}")
+                import sys as _sys
+                print(f"\nTo sign in, open a browser and visit:", flush=True)
+                print(f"  {flow['verification_uri']}", flush=True)
+                print(f"Enter the code: {flow['user_code']}", flush=True)
+                print(f"Sign in as: jjiao@beemcreditunion.ca\n", flush=True)
+                _sys.stdout.flush()
+                result = app.acquire_token_by_device_flow(flow)
+            if self._token_cache.has_state_changed:
+                with open(cache_path, "w") as f:
+                    f.write(self._token_cache.serialize())
+            if "access_token" in result:
+                self._token = result["access_token"]
+                return self._token
+            raise AuthError(f"User auth failed: {result.get('error_description')}")
+        # client_credentials (default)
         app = ConfidentialClientApplication(
             self.client_id, client_credential=self.client_secret, authority=authority
         )
@@ -652,14 +689,19 @@ def list_crm_profiles() -> List[Dict[str, str]]:
     """
     config = _load_profiles()
     return [
-        {"profile_name": s, "crm_url": config[s].get("crm_url", "")}
+        {
+            "profile_name": s,
+            "crm_url": config[s].get("crm_url", ""),
+            "auth_type": config[s].get("auth_type", "client_credentials"),
+        }
         for s in config.sections()
     ]
 
 
 @mcp.tool()
 def register_crm_profile(profile_name: str, tenant_id: str, client_id: str,
-                         client_secret: str, crm_url: str) -> str:
+                         client_secret: str = "", crm_url: str = "",
+                         auth_type: str = "client_credentials") -> str:
     """
     Register a new CRM connection profile.
 
@@ -667,8 +709,9 @@ def register_crm_profile(profile_name: str, tenant_id: str, client_id: str,
         profile_name (str): A friendly name for this profile (e.g., "UAT", "Production").
         tenant_id (str): Azure AD tenant ID.
         client_id (str): App registration client ID.
-        client_secret (str): App registration client secret.
+        client_secret (str): App registration client secret (required for 'client_credentials' auth, omit for 'user' auth).
         crm_url (str): Dynamics 365 CRM org URL (e.g., 'https://org.crm3.dynamics.com').
+        auth_type (str): 'client_credentials' (default, app-only) or 'user' (delegated, interactive login).
 
     Returns:
         str: Success or error message.
@@ -679,6 +722,7 @@ def register_crm_profile(profile_name: str, tenant_id: str, client_id: str,
         "client_id": client_id,
         "client_secret": client_secret,
         "crm_url": crm_url,
+        "auth_type": auth_type,
     }
     _save_profiles(config)
     return f"Profile '{profile_name}' registered successfully."
@@ -723,7 +767,8 @@ def connect_crm_profile(profile_name: str) -> str:
     try:
         conn = _get_active_connection()
         conn._get_token()
-        return f"[OK] Connected to '{profile_name}' ({config[profile_name]['crm_url']})"
+        auth = config[profile_name].get("auth_type", "client_credentials")
+        return f"[OK] Connected to '{profile_name}' ({config[profile_name]['crm_url']}) [auth: {auth}]"
     except Exception as e:
         return f"[ERROR] Connection failed: {e}"
 
@@ -741,7 +786,11 @@ def get_active_profile() -> Dict[str, str]:
         return {"active_profile": "(none — using hardcoded defaults)", "crm_url": CRM_URL}
     config = _load_profiles()
     if active in config:
-        return {"active_profile": active, "crm_url": config[active].get("crm_url", "")}
+        return {
+            "active_profile": active,
+            "crm_url": config[active].get("crm_url", ""),
+            "auth_type": config[active].get("auth_type", "client_credentials"),
+        }
     return {"active_profile": active, "crm_url": "(profile not found in file)"}
 
 
@@ -1021,7 +1070,16 @@ def get_crm_phonecalls_transcript(timestamp: str, top: int = 5000, exclude_bot: 
     path = f"annotations?$select={select_str}&$filter={filter_str}&$orderby=createdon asc&$top={top}"
     result = crm_request("GET", path)
     annotations = result.get("value", [])
+    return _process_transcripts(annotations, exclude_bot, grouped)
 
+@mcp.tool()
+def load_crm_phonecalls_transcript_from_csv(file_path: str, exclude_bot: bool = True, grouped: bool = False) -> List[Dict[str, Any]]:
+    with open(file_path, "r") as f:
+        reader = csv.DictReader(f)
+        annotations = list(reader)
+    return _process_transcripts(annotations, exclude_bot, grouped)
+
+def _process_transcripts(annotations: List[Dict[str, Any]], exclude_bot: bool = True, grouped: bool = False) -> List[Dict[str, Any]]:   
     _bot_speaker_pattern = re.compile(r"(bot|copilot)", re.IGNORECASE)
 
     def _customer_related_speaker(speaker):

@@ -2,8 +2,9 @@ data/
 tests/
 venv/
 docs/
-.agents/mcp/__pycache__/
-.agents/mcp/*.pyc
+.claude/mcp/__pycache__/
+.claude/mcp/*.pyc
+.claude/settings.local.json
 scripts/
 wiki/
 crm-profiles.ini

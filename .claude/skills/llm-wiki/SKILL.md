@@ -1,3 +1,8 @@
+---
+name: llm-wiki
+description: Build and maintain a persistent, interlinked CRM-instance wiki under wiki/{instance}/. Use when the user wants to ingest new schema/metadata/sources into the wiki, regenerate index/entity pages, or run a wiki health-check. The wiki is the metadata source of truth that the CRM agent consults before calling get_entity_metadata.
+---
+
 # LLM Wiki
 
 A pattern for building personal knowledge bases using LLMs.

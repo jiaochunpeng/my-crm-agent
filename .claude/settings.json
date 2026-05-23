@@ -1,0 +1,29 @@
+{
+  "enableAllProjectMcpServers": true,
+  "enabledMcpjsonServers": ["crmagent"],
+  "permissions": {
+    "allow": [
+      "mcp__crmagent__list_crm_profiles",
+      "mcp__crmagent__get_active_profile",
+      "mcp__crmagent__connect_crm_profile",
+      "mcp__crmagent__list_entities",
+      "mcp__crmagent__get_entity_metadata",
+      "mcp__crmagent__get_custom_entities_metadata",
+      "mcp__crmagent__query_records",
+      "mcp__crmagent__get_crm_notes",
+      "mcp__crmagent__get_crm_emails",
+      "mcp__crmagent__get_crm_phonecalls",
+      "mcp__crmagent__get_crm_phonecalls_transcript"
+    ],
+    "ask": [
+      "mcp__crmagent__register_crm_profile",
+      "mcp__crmagent__remove_crm_profile",
+      "mcp__crmagent__create_record",
+      "mcp__crmagent__update_record",
+      "mcp__crmagent__mask_pii_entity",
+      "mcp__crmagent__mask_pii_all",
+      "mcp__crmagent__run_crm_copy",
+      "mcp__crmagent__truncate_target"
+    ]
+  }
+}

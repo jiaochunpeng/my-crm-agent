@@ -1,15 +1,17 @@
 # my-crm-agent
 
-Dynamics 365 CRM agent powered by OpenCode + FastMCP, with multi-profile connection support.
+Dynamics 365 CRM agent powered by Claude Code + FastMCP, with multi-profile connection support.
 
 ## Project structure
 
 | Path | Purpose |
 |------|---------|
-| `.agents/mcp/crmagent.py` | MCP server — CRM operations via connection profiles |
-| `.agents/mcp/crm-profiles.ini` | Connection profiles (profile name → CRM credentials) |
-| `.agents/skills/` | Skills: `crm-copy`, `crm-pii-mask`, `dynamics-crm-query`, `pii-detector-crm`, `cx-data-load`, `cx-data-curate`, `llm-wiki` |
-| `AGENTS.md` | Agent instructions, session flow, safety constraints |
+| `.claude/mcp/crmagent.py` | MCP server — CRM operations via connection profiles |
+| `crm-profiles.ini` | Connection profiles (profile name → CRM credentials) — at project root |
+| `.claude/skills/` | Skills: `crm-copy`, `crm-pii-mask`, `dynamics-crm-query`, `pii-detector-crm`, `cx-data-load`, `cx-data-curate`, `llm-wiki` |
+| `.mcp.json` | Project-scoped MCP server registration (Claude Code reads on startup) |
+| `.claude/settings.json` | Project settings (permissions, enabled MCP servers) |
+| `CLAUDE.md` | Agent instructions, session flow, safety constraints |
 | `data/cx-data/` | Raw and curated CX data |
 | `wiki/` | CRM instance wikis (per-profile entity metadata, schema docs) |
 
@@ -82,7 +84,7 @@ Say "Ready to help! Type `/help` to view capabilities anytime, or `/crm-status` 
 2. **Confirm destructive operations** — Before executing any `update_record`, `delete_record`, `mask_pii_entity`, or `truncate_target`, show the full details of what will change and wait for the user to explicitly say "execute", "confirm", or "OK" before calling the tool.
 3. `/crm-status` — call `get_active_profile()` to check current connection.
 4. `/help` — list all MCP tools and loaded skills.
-5. **Use MCP tools** — Always use MCP tools defined in `crmagent.py`. Never call `crm_request` directly.
+5. **Use MCP tools** — Always use MCP tools defined in `.claude/mcp/crmagent.py`. Never call `crm_request` directly.
 6. **Case-insensitive matching** — CRM logical names are case-insensitive. When matching entity names, field names, or profile names from user input, always match case-insensitively against wiki entries, entity lists, and metadata.
 
 ## CRM Wiki (Metadata Source of Truth)

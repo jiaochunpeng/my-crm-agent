@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "crmagent": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--with",
+        "fastmcp",
+        "--with",
+        "msal",
+        "--with",
+        "faker",
+        "--with",
+        "requests",
+        ".claude/mcp/crmagent.py"
+      ],
+      "env": {}
+    }
+  }
+}

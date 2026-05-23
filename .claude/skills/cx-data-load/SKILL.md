@@ -1,3 +1,8 @@
+---
+name: cx-data-load
+description: Load CX data (emails, phone-calls-notes, member-notes, phone-call-transcripts) from Dynamics 365 CRM and store as monthly raw JSON under data/cx-data/raw/. Use when the CRM agent needs to refresh raw CX data for sentiment/pain-point analysis. Accepts a JSON array of {type, yearMonth} requests.
+---
+
 # Skill: cx-data-load
 
 ## Prerequisites
@@ -76,6 +81,6 @@ Return the results as JSON for downstream processing:
 
 ## Notes
 
-- There is **no** `latest-load-time.json`. Each load is scoped to specific type+month pairs.
+- Each load is scoped to specific type+month pairs.
 - The raw directory structure is: `raw/{type}/{yearMonth}/data.json`
 - Even when the MCP tool returns zero records, a blank JSON file (`[]`) is created so the curation step knows the month was attempted.

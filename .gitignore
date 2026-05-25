@@ -8,3 +8,6 @@ docs/
 scripts/
 wiki/
 crm-profiles.ini
+
+.venv/
+*.egg-info/

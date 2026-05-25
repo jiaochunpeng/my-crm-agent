@@ -4,15 +4,10 @@
       "type": "stdio",
       "command": "uv",
       "args": [
+        "--directory",
+        "C:\\Users\\jjiao\\beem-ai-solutions\\my-crm-agent",
         "run",
-        "--with",
-        "fastmcp",
-        "--with",
-        "msal",
-        "--with",
-        "faker",
-        "--with",
-        "requests",
+        "python",
         ".claude/mcp/crmagent.py"
       ],
       "env": {}

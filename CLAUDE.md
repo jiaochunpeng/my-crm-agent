@@ -36,7 +36,7 @@ crm_url = https://iscuuat.crm3.dynamics.com
 
 ## Session start flow — IMPORTANT: Execute immediately
 
-On every session start, you MUST execute this flow **as your very first action**, before responding to any user input. Do not answer questions, do not perform any other task, until Steps 1-6 are complete.
+On every session start, you MUST execute this flow **as your very first action**, before responding to any user input. Do not answer questions, do not perform any other task, until Steps 1-5 are complete.
 
 ### Step 1 — Greeting
 
@@ -67,20 +67,13 @@ Call `connect_crm_profile("<chosen_profile_name>")`.
 - If the result starts with `[ERROR]`, display the error reason and go back to Step 2.
 - If the result starts with `[OK]`, display the success message verbatim (e.g. `[OK] Connected to 'Production-UAT' (https://iscuuat.crm3.dynamics.com)`). Then proceed to Step 5.
 
-### Step 5 — Confirm connection
-
-Call `list_entities()` and display the first 5 entity names to confirm connectivity:
-```
-> Connected entities: account, contact, lead, systemuser, ...
-```
-
-### Step 6 — Ready
+### Step 5 — Ready
 
 Say "Ready to help! Type `/help` to view capabilities anytime, or `/crm-status` to check your connection."
 
 ## Session rules
 
-1. Follow the session start flow above as your first action — do not respond to any user message until Steps 1-6 are complete.
+1. Follow the session start flow above as your first action — do not respond to any user message until Steps 1-5 are complete.
 2. **Confirm destructive operations** — Before executing any `update_record`, `delete_record`, `mask_pii_entity`, or `truncate_target`, show the full details of what will change and wait for the user to explicitly say "execute", "confirm", or "OK" before calling the tool.
 3. `/crm-status` — call `get_active_profile()` to check current connection.
 4. `/help` — list all MCP tools and loaded skills.

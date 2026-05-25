@@ -6,7 +6,7 @@ Dynamics 365 CRM agent powered by Claude Code + FastMCP, with multi-profile conn
 
 | Path | Purpose |
 |------|---------|
-| `.claude/mcp/crmagent.py` | MCP server — CRM operations via connection profiles |
+| `.claude/mcp/crmagent` (junction) | MCP server — CRM operations via connection profiles. Lives in `~/.agents/mcp/crmagent/`. |
 | `crm-profiles.ini` | Connection profiles (profile name → CRM credentials) — at project root |
 | `.claude/skills/` | Skills: `crm-copy`, `crm-pii-mask`, `dynamics-crm-query`, `pii-detector-crm`, `cx-data-load`, `cx-data-curate`, `llm-wiki` |
 | `.mcp.json` | Project-scoped MCP server registration (Claude Code reads on startup) |
@@ -77,7 +77,7 @@ Say "Ready to help! Type `/help` to view capabilities anytime, or `/crm-status` 
 2. **Confirm destructive operations** — Before executing any `update_record`, `delete_record`, `mask_pii_entity`, or `truncate_target`, show the full details of what will change and wait for the user to explicitly say "execute", "confirm", or "OK" before calling the tool.
 3. `/crm-status` — call `get_active_profile()` to check current connection.
 4. `/help` — list all MCP tools and loaded skills.
-5. **Use MCP tools** — Always use MCP tools defined in `.claude/mcp/crmagent.py`. Never call `crm_request` directly.
+5. **Use MCP tools** — Always use MCP tools registered under the `crmagent` MCP server. Never call `crm_request` directly.
 6. **Case-insensitive matching** — CRM logical names are case-insensitive. When matching entity names, field names, or profile names from user input, always match case-insensitively against wiki entries, entity lists, and metadata.
 
 ## CRM Wiki (Metadata Source of Truth)
@@ -105,7 +105,7 @@ This applies to all metadata questions: entity listing, field definitions, data 
 - `connect_crm_profile(profile_name)` — Switch active connection
 - `get_active_profile()` — Show current connection
 
-If no profile is explicitly connected, `crmagent.py` falls back to hardcoded credentials embedded in the script (Production-UAT).
+If no profile is explicitly connected, `crmagent` raises a clear error pointing you at `crm-profiles.ini` or the `CRM_*` env-var fallbacks. The previous hardcoded Production-UAT fallback was removed during the central-lib migration (2026-05-25).
 
 ## Ambiguity
 

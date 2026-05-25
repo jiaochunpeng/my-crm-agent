@@ -2,6 +2,7 @@ data/
 tests/
 venv/
 docs/
+.claude/mcp/
 .claude/mcp/__pycache__/
 .claude/mcp/*.pyc
 .claude/settings.local.json

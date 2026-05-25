@@ -4,13 +4,12 @@
       "type": "stdio",
       "command": "uv",
       "args": [
-        "--directory",
-        "C:\\Users\\jjiao\\beem-ai-solutions\\my-crm-agent",
-        "run",
-        "python",
-        ".claude/mcp/crmagent.py"
+        "--directory", ".claude/mcp/crmagent",
+        "run", "python", "-m", "crmagent.server"
       ],
-      "env": {}
+      "env": {
+        "CRM_PROFILES_FILE": "crm-profiles.ini"
+      }
     }
   }
 }

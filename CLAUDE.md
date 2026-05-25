@@ -7,7 +7,7 @@ Dynamics 365 CRM agent powered by Claude Code + FastMCP, with multi-profile conn
 | Path | Purpose |
 |------|---------|
 | `.claude/mcp/crmagent` (junction) | MCP server — CRM operations via connection profiles. Lives in `~/.agents/mcp/crmagent/`. |
-| `crm-profiles.ini` | Connection profiles (profile name → CRM credentials) — at project root |
+| `crm-profiles.ini` | Connection profiles (profile name → CRM credentials) — stored at the central MCP lib level (`~/.agents/mcp/crmagent/crm-profiles.ini`), shared across all projects using this server. Override per-project with `CRM_PROFILES_FILE` env in `.mcp.json` if needed. |
 | `.claude/skills/` | Skills: `crm-copy`, `crm-pii-mask`, `dynamics-crm-query`, `pii-detector-crm`, `cx-data-load`, `cx-data-curate`, `llm-wiki` |
 | `.mcp.json` | Project-scoped MCP server registration (Claude Code reads on startup) |
 | `.claude/settings.json` | Project settings (permissions, enabled MCP servers) |
@@ -21,11 +21,13 @@ Each section = a **profile name**. Keys are Dynamics 365 CRM connection paramete
 
 ```ini
 [Production-UAT]
-tenant_id = 0d9d070f-a224-4c77-a434-892d3cd3577d
-client_id = fa2e64ae-88c9-40ae-acbc-684dfdc38689
+tenant_id     = 00000000-0000-0000-0000-000000000000
+client_id     = 00000000-0000-0000-0000-000000000000
 client_secret = REPLACE_ME
-crm_url = https://iscuuat.crm3.dynamics.com
+crm_url       = https://<orgname>.crm3.dynamics.com
 ```
+
+> The file lives at `~/.agents/mcp/crmagent/crm-profiles.ini` (central MCP-lib level, shared across projects, ACL locked to current user). It is **never** stored in the project tree. See `~/.claude/credential-storage.md`.
 
 | Key | Required | Description |
 |-----|----------|-------------|

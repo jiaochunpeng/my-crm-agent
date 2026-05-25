@@ -7,9 +7,7 @@
         "--directory", ".claude/mcp/crmagent",
         "run", "python", "-m", "crmagent.server"
       ],
-      "env": {
-        "CRM_PROFILES_FILE": "crm-profiles.ini"
-      }
+      "env": {}
     }
   }
 }

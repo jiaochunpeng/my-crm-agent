@@ -1,56 +1,31 @@
 ---
 name: pii-detector-crm
-description: Identify PII fields in Dynamics CRM entities by analyzing attribute names and sample data, then write results to data/pii-fields.md for use by the CRM copy agent.
+description: Identify PII fields in Dynamics CRM entities by calling the central `pii` MCP server's `classify_column` tool against column metadata and sample data, then write results to data/pii-fields.md for use by the CRM copy agent.
 ---
 
 # PII Detection for Dynamics CRM
 
-Automatically identify Personally Identifiable Information (PII) fields in CRM entities by analyzing attribute semantics and sample data values.
+Identify PII fields in CRM entities using deterministic classification via the central `pii` MCP server. The earlier LLM-keyword heuristic is gone — classification now lives in `pii.classifier.classify_column` (column-name regex + Presidio confirmation on samples).
 
 ## 1. Objective
 
-Detect PII columns in CRM entities (account, contact, lead, systemuser, etc.) and write the results to `data/pii-fields.md` for consumption by the CRM copy agent.
+For each relevant entity, classify every attribute as PII or not by calling `pii.classify_column(name, samples)`. Write confirmed PII fields to `data/pii-fields.md`.
 
-## 2. Detection Logic
+## 2. Workflow
 
-Analyze fields based on two dimensions:
+1. **Pick entities to scan.** Standard PII-bearing: `account`, `contact`, `lead`, `systemuser`, `opportunity`. Also scan custom entities: call `get_custom_entities_metadata()`.
+2. **For each entity:**
+   - Call `get_entity_metadata(entity_name)` to get the attribute list.
+   - Call `query_records(entity_name, select="*", top=5)` to fetch sample data.
+   - For each attribute with `AttributeType` in `{String, Memo, EmailAddress, Phone}`:
+     - Build `samples = [str(record[attr_logical_name]) for record in samples if record.get(attr_logical_name)]`
+     - Call `pii.classify_column(name=attr_logical_name, samples=samples)`.
+     - If `verdict.is_pii`: append `- {entity_name}:{attribute_logical_name}` to results.
+3. **Write** results to `data/pii-fields.md` (sorted, deduplicated).
 
-### Column Semantics
-Check if attribute logical names contain sensitive keywords:
-- `email`, `ssn`, `sin`, `tel`, `mobile`, `phone`, `fax`
-- `address`, `street`, `city`, `postalcode`, `zip`
-- `firstname`, `lastname`, `fullname`, `name`, `birthdate`, `birthday`
-- `creditcard`, `cardnumber`, `bankaccount`, `routingnumber`
-- `passport`, `driverlicense`, `nationalid`
-- `password`, `secret`, `token`
+## 3. Output format
 
-### Pattern Matching
-Validate sample data values against standard formats:
-- **Email**: Contains `@` with `.` after it
-- **Phone**: 8-15 digit string (possibly with `+`, `-`, spaces, `()`)
-- **Name**: Mixed case alphabetic string, 2-50 chars
-- **Address**: Contains numbers and street-type keywords
-
-### Classification & Risk Levels
-
-| Level | Category |
-|-------|----------|
-| **High** | Phone, SSN/ID, Bank account, Credit card, Passport |
-| **Medium** | Email, Address, Birth date, Full name |
-| **Low** | First name, Last name, City |
-
-## 3. Tool Interaction Flow
-
-1. **List entities**: Use `list_entities` or `get_custom_entities_metadata` to get all entities
-2. **Get metadata**: For each relevant entity, use `get_entity_metadata` to retrieve Attributes with LogicalName and AttributeType
-3. **Get sample data**: For entities with candidate PII fields, use `query_records` with `top=5` to fetch sample values
-4. **Analyze**: Apply column semantics + pattern matching to detect PII
-5. **Write output**: Save detected PII fields to `data/pii-fields.md`
-
-## 4. Output Format
-
-Write results to `data/pii-fields.md`:
-
+`data/pii-fields.md`:
 ```markdown
 # PII Fields
 - contact:emailaddress1
@@ -61,12 +36,13 @@ Write results to `data/pii-fields.md`:
 - systemuser:internalemailaddress
 ```
 
-Each line is `- {entity_logical_name}:{attribute_logical_name}`.
+Each line: `- {entity_logical_name}:{attribute_logical_name}`.
 
-## 5. Guidance
+Mask mode is **not** encoded here — it's resolved at mask-time from `pii.modes.DEFAULT_MODE_BY_ENTITY` or per-call overrides.
 
-- Focus on standard entities known to carry PII: `account`, `contact`, `lead`, `systemuser`, `opportunity`
-- Also scan custom entities with `IsCustomEntity == true`
-- For each candidate attribute, query sample records to confirm the field actually contains PII-like data (not all string fields are PII)
-- Include the field if there's reasonable confidence (>50% of sample values look like PII)
-- Output only the markdown file — no conversational summary
+## 4. Guidance
+
+- Skip metadata-only attributes (`*id`, `*code`, `createdon`, `modifiedon`, etc.) — `classify_column` will return `is_pii: False` for them, but you can skip them upfront to save calls.
+- For `systemuser`, classify normally but be aware that masking will preserve `internalemailaddress` and related login fields (enforced by crmagent itself, not by detection output).
+- If sample data is missing for an attribute (entity has zero records, or the attribute is always null), call `classify_column` with `samples=[]` — it will return `is_pii: False` with a reason of "no samples to confirm". Do NOT flag the column as PII without confirmation.
+- Output only the markdown file — no conversational summary.

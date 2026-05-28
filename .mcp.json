@@ -8,6 +8,15 @@
         "run", "python", "-m", "crmagent.server"
       ],
       "env": {}
+    },
+    "pii": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "--directory", ".claude/mcp/pii",
+        "run", "python", "server.py"
+      ],
+      "env": {}
     }
   }
 }

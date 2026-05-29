@@ -5,6 +5,7 @@ docs/
 .claude/mcp/
 .claude/mcp/__pycache__/
 .claude/mcp/*.pyc
+.claude/skills/
 .claude/settings.local.json
 scripts/
 wiki/

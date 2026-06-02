@@ -1,6 +1,14 @@
 {
   "enableAllProjectMcpServers": true,
   "enabledMcpjsonServers": ["crmagent"],
+  "extraKnownMarketplaces": {
+    "beem-marketplace": {
+      "source": { "source": "directory", "path": "C:/Users/jjiao/.agents/plugins" }
+    }
+  },
+  "enabledPlugins": {
+    "crm-skills@beem-marketplace": true
+  },
   "permissions": {
     "allow": [
       "mcp__crmagent__list_crm_profiles",

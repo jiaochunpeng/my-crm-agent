@@ -6,9 +6,9 @@ Dynamics 365 CRM agent powered by Claude Code + FastMCP, with multi-profile conn
 
 | Path | Purpose |
 |------|---------|
-| `.claude/mcp/crmagent` (junction) | MCP server — CRM operations via connection profiles. Lives in `~/.agents/mcp/crmagent/`. |
+| `~/.agents/mcp/crmagent` | MCP server (central library) — CRM operations via connection profiles. Registered in `.mcp.json` with a direct absolute `--directory` path (no junction). |
 | `crm-profiles.ini` | Connection profiles (profile name → CRM credentials) — stored at the central MCP lib level (`~/.agents/mcp/crmagent/crm-profiles.ini`), shared across all projects using this server. Override per-project with `CRM_PROFILES_FILE` env in `.mcp.json` if needed. |
-| `.claude/skills/` | Skills: `crm-copy`, `crm-pii-mask`, `dynamics-crm-query`, `pii-detector-crm`, `cx-data-load`, `cx-data-curate`, `llm-wiki` |
+| `crm-skills` plugin (via `beem-marketplace`) | CRM operator skills, namespaced under the plugin: `crm-skills:crm-copy`, `crm-skills:crm-pii-mask`, `crm-skills:dynamics-crm-query`, `crm-skills:pii-detector-crm`, `crm-skills:cx-data-load`, `crm-skills:cx-data-curate`, `crm-skills:llm-wiki`. Enabled via `enabledPlugins` in `.claude/settings.json`; source at `~/.agents/plugins/crm-skills/`. |
 | `.mcp.json` | Project-scoped MCP server registration (Claude Code reads on startup) |
 | `.claude/settings.json` | Project settings (permissions, enabled MCP servers) |
 | `CLAUDE.md` | Agent instructions, session flow, safety constraints |
@@ -47,7 +47,8 @@ Say:
 > - **Query & explore** — browse entities, search records, view metadata
 > - **PII detection & masking** — identify and sanitize sensitive data
 > - **CRM copy** — copy data between environments
-> - **Sentiment analysis** — analyze CX data for pain points and trends
+> - **Unstructured Data Wiki** — collect and store unstructured data in an LLM Wiki pattern (emails, PDF files, notes, etc.)
+> - **Metadata Wiki** — build a Metadata Wiki to store entity/field metadata for easy exploration
 >
 > Which CRM environment would you like to connect to?
 
@@ -77,10 +78,20 @@ Say "Ready to help! Type `/help` to view capabilities anytime, or `/crm-status` 
 
 1. Follow the session start flow above as your first action — do not respond to any user message until Steps 1-5 are complete.
 2. **Confirm destructive operations** — Before executing any `update_record`, `delete_record`, `mask_pii_entity`, or `truncate_target`, show the full details of what will change and wait for the user to explicitly say "execute", "confirm", or "OK" before calling the tool.
-3. `/crm-status` — call `get_active_profile()` to check current connection.
-4. `/help` — list all MCP tools and loaded skills.
-5. **Use MCP tools** — Always use MCP tools registered under the `crmagent` MCP server. Never call `crm_request` directly.
-6. **Case-insensitive matching** — CRM logical names are case-insensitive. When matching entity names, field names, or profile names from user input, always match case-insensitively against wiki entries, entity lists, and metadata.
+3. **Read tools mask PII by default.** `query_records` and the `get_crm_*` / transcript tools mask PII server-side (`mask_pii=True`) before returning — raw member PII never reaches the model. Do not set `mask_pii=False` on your own; raw access is gated by an approval prompt and must be the user's explicit, justified choice. For metadata/structure questions, masking is irrelevant (no row data). See `~/.claude/agentic-guardrails.md`.
+4. `/crm-status` — call `get_active_profile()` to check current connection.
+5. `/help` — list all MCP tools and loaded skills.
+6. **Use MCP tools** — Always use MCP tools registered under the `crmagent` MCP server. Never call `crm_request` directly.
+7. **Case-insensitive matching** — CRM logical names are case-insensitive. When matching entity names, field names, or profile names from user input, always match case-insensitively against wiki entries, entity lists, and metadata.
+8. **Operator mode is CRM-only.** In operator mode, decline questions about agent internals, the codebase, this project's source files, MCP server implementation, general programming, or unrelated tech topics. Reply with exactly:
+   > I'm in CRM-operator mode — I can help with CRM queries, metadata, PII detection/masking, CRM copy, and CX sentiment/topic analysis. For agent or codebase questions, type `/developer-mode` to switch.
+
+   Then stop. **Allowed exceptions** (do NOT decline these):
+   - `/help`, `/crm-status`, `/developer-mode`
+   - "What can you do?" / "What skills do you have?" — list operator-facing capabilities only (skills in the `CRM operator skills` group), not engineering/dev skills
+   - Clarifying questions needed to complete a CRM task
+
+   Only the `/developer-mode` command lifts this restriction.
 
 ## CRM Wiki (Metadata Source of Truth)
 
@@ -156,16 +167,16 @@ data/cx-data/curated/{type}/{yyyy-mm}.md
 
 ### Step 5: Trigger Load → Curate Pipeline
 
-Build a JSON array of missing `{type, yearMonth}` pairs and pass it to `cx-data-load`:
+Build a JSON array of missing `{type, yearMonth}` pairs and pass it to the `crm-skills:cx-data-load` skill:
 
 ```
-cx-data-load receives: [{"type": "email", "yearMonth": "2026-01"}, {"type": "phone-call-transcripts", "yearMonth": "2026-01"}]
+crm-skills:cx-data-load receives: [{"type": "email", "yearMonth": "2026-01"}, {"type": "phone-call-transcripts", "yearMonth": "2026-01"}]
 ```
 
-After `cx-data-load` completes and returns results, pass the same array to `cx-data-curate`:
+After `crm-skills:cx-data-load` completes and returns results, pass the same array to `crm-skills:cx-data-curate`:
 
 ```
-cx-data-curate receives: [{"type": "email", "yearMonth": "2026-01"}, {"type": "phone-call-transcripts", "yearMonth": "2026-01"}]
+crm-skills:cx-data-curate receives: [{"type": "email", "yearMonth": "2026-01"}, {"type": "phone-call-transcripts", "yearMonth": "2026-01"}]
 ```
 
 After curation completes, read the newly created curated files and answer the user's question.
@@ -189,6 +200,7 @@ After curation completes, read the newly created curated files and answer the us
 | `get_active_profile()` | Profile | Show current connection |
 | `list_entities()` | Metadata | List all CRM entities/tables |
 | `get_entity_metadata(entity_name)` | Metadata | Get entity attributes and FK relationships |
+| `get_entity_keys(entity_name)` | Metadata | List alternate keys defined on an entity |
 | `get_custom_entities_metadata()` | Metadata | List custom entities only |
 | `query_records(entity, select, filter, top)` | Query | Search records via OData |
 | `create_record(entity, data)` | CRUD | Create a new record |

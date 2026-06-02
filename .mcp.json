@@ -4,7 +4,7 @@
       "type": "stdio",
       "command": "uv",
       "args": [
-        "--directory", ".claude/mcp/crmagent",
+        "--directory", "C:/Users/jjiao/.agents/mcp/crmagent",
         "run", "python", "-m", "crmagent.server"
       ],
       "env": {}
@@ -13,7 +13,7 @@
       "type": "stdio",
       "command": "uv",
       "args": [
-        "--directory", ".claude/mcp/pii",
+        "--directory", "C:/Users/jjiao/.agents/mcp/pii",
         "run", "python", "server.py"
       ],
       "env": {}

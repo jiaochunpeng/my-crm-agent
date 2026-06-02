@@ -17,6 +17,6 @@ dev = [
 
 # This project uses `uv` for package + environment management.
 # - Set up:  uv sync
-# - Run MCP server: launched by Claude Code via .mcp.json (`uv run python .claude/mcp/crmagent.py`)
+# - Run MCP server: launched by Claude Code via .mcp.json (`uv --directory ~/.agents/mcp/crmagent run python -m crmagent.server`)
 # - Tests:   uv run pytest
 # - Add dep: uv add <pkg>   (use --dev for test/lint tools)

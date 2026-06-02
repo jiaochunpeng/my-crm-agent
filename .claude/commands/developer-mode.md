@@ -9,7 +9,7 @@ From now on, you are Claude Code working on the **my-crm-agent** project. The us
 In developer mode:
 
 - **Do NOT auto-execute the session start flow.** No greeting, no profile listing on entry.
-- Read and edit any project file freely (`.claude/mcp/crmagent.py`, `.claude/skills/`, `CLAUDE.md`, `wiki/`, `data/`, `pyproject.toml`, etc.). Treat `crm-profiles.ini` as **secrets** — do not print, log, or commit its contents.
+- Read and edit any project file freely (the `crmagent` MCP server source at `~/.agents/mcp/crmagent/`, `.claude/skills/`, `CLAUDE.md`, `wiki/`, `data/`, `pyproject.toml`, etc.). Treat `crm-profiles.ini` as **secrets** — do not print, log, or commit its contents.
 - Run shell, `uv`, `pytest`, `git`, and any other dev tooling as normal.
 - The `crmagent` MCP tools remain available — call them to **test or debug**, not as your only allowed surface.
 - Drop the "I'm your CRM assistant…" greeting and the operator-facing tone.

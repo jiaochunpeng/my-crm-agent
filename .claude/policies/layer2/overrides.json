@@ -1,0 +1,16 @@
+{
+  "layer": 2,
+  "name": "project-overrides",
+  "version": 1,
+  "rules": [
+    {
+      "number": 1,
+      "id": "pii-detection",
+      "kind": "detector",
+      "detector": "pii",
+      "name": "PII detection",
+      "enabled": true,
+      "override": true
+    }
+  ]
+}
